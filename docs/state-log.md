@@ -418,3 +418,11 @@ the end, one bullet per day or event, as before.
   a rebuild does not write the history a replay would have made. The
   clean state is the source deleted and its eight files committed in
   as-of order, which waits for the developer's word
+- 2026-12-01: **the crosswalk is reloaded in as-of order and passes
+  the layer check.** On the developer's word the source's rows were
+  deleted from every layer (60,720 curated, 55,960 typed, 59,989
+  landed, 4,029 quarantined, 9 batches, 8 files) and its eight files
+  committed again, January 2025 first and October 2026 last: no late
+  row, 7,402 current, 2,912 superseded, `verify_layers.py` PASS,
+  `verify_load.py` 0 mismatches. The open item of the entry above is
+  closed
