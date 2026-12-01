@@ -399,3 +399,22 @@ the end, one bullet per day or event, as before.
   `number_repeated_headers` (off by default; on, the second occurrence
   is `Payment Terms (2)` and the spec names it). 17 ship-to accounts,
   among them the three CSD accounts on the clinical team's list
+- 2026-12-01: **the 2025 and 2026 crosswalk quarters are loaded, out
+  of order, and the layer check fails on them.** Seven quarters
+  (January 2025 to July 2026) fetched from cms.gov into
+  `Original Files/CMS ASP crosswalk quarters` and committed by hand
+  with `--operator-date` the first day of each quarter
+  (`as_of_source: operator`). The 2025 files head the NDC column
+  `NDC2` and list skin substitutes (HCPCS Q4xxx) by catalogue number,
+  9.5% to 15.0% of rows, which quarantine as `NDC_INVALID`; the
+  source's `max_quarantine_rate` is 0.20 for that reason. Committed
+  after the October 2026 quarter, a pair an old quarter carried and
+  October does not came in current (883 rows); `rebuild.py --apply`
+  put that right (kept 401, retired 7,884, inserted 7,001, history
+  retired 7,001) and the current view is the October 2026 quarter
+  again, 7,402 rows. `typed` holds every quarter complete (55,960
+  lines over 8 files). OPEN: `verify_layers.py` fails completeness on
+  1,714 typed lines whose only curated row the rebuild retired, since
+  a rebuild does not write the history a replay would have made. The
+  clean state is the source deleted and its eight files committed in
+  as-of order, which waits for the developer's word

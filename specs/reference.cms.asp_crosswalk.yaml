@@ -47,6 +47,21 @@ expected_cadence_days: 98
 event_date: as_of
 coverage: as_of
 vanish: true
+# A quarter fetched from cms.gov after the fact (the 2025 and 2026 backlog,
+# 2026-12-01) sits in no dated folder, and its as-of is the first day of the
+# quarter it is in force from, given with --operator-date. Without this the
+# two quarters CMS ships as .xlsx would take the workbook's creation stamp,
+# a date weeks before their quarter starts. A quarterly upload in a dated
+# folder still takes the folder's date, which comes first in the chain.
+as_of_source: operator
+# The 2025 quarters list skin substitutes (HCPCS Q4xxx) by catalogue number
+# or barcode in the NDC column: 679 to 1,238 rows a quarter, 9.5% to 15.0%,
+# every one a Q4 code but the single J7 device row the 2026 quarters also
+# carry. They are not NDCs and quarantine as NDC_INVALID, which is right:
+# nothing bought here is a skin substitute. CMS dropped them from the 2026
+# files. The limit is raised so those quarters load; a quarter that loses
+# more than a fifth of its rows is still held.
+max_quarantine_rate: 0.20
 filename_patterns:
   - "asp.*ndc.*hcpcs.*crosswalk"
 natural_key: [hcpcs_code, ndc]
@@ -58,7 +73,7 @@ variants:
       The quarterly crosswalk as CMS publishes it: one sheet, title rows
       above a ten-column header.
     detect:
-      require_all: ["Short Description", "NDC", "BILLUNITS", "BILLUNITSPKG"]
+      require_all: ["Short Description", "BILLUNITS", "BILLUNITSPKG"]
     read:
       header_marker: "BILLUNITSPKG"
     columns:
@@ -74,7 +89,7 @@ variants:
         sources: ["LABELER NAME"]
         type: text
       - target: ndc
-        sources: ["NDC"]
+        sources: ["NDC", "NDC2"]
         type: ndc
         required: true
       - target: drug_name
