@@ -1,0 +1,429 @@
+# CuraScript SD purchases: the Daily Sales Audit Report, one row per invoice line.
+#
+# CuraScript ("Cura", "CSD") is the fourth wholesaler. It was never ingested
+# because CuraScript had removed Sagebrush's reporting access; these files were
+# requested from the account manager and first delivered 2026-11-30. They are
+# ad hoc, so the source has no cadence.
+#
+# Two workbooks, two shapes:
+#   - 08/06/2024 to 07/14/2026: two sheets holding the SAME 7,370 lines, the
+#     39-column `Daily Sales Audit Report` and the 44-column `with Original Doc
+#     Numbers`, which adds the original order and invoice a credit refers to.
+#     Compared as multisets on eight shared columns the two sheets are equal,
+#     so only one is read; loading both would double every figure.
+#   - 07/14/2026 to 10/09/2026: one sheet, `with Original Doc Numbers`, 42
+#     columns, 473 lines. It gains the lot number, lot expiry and original
+#     order date and loses Line Number, Sales Rep and the discount, tax and
+#     ship fee columns.
+# The spec reads `with Original Doc Numbers`, the sheet both workbooks have.
+#
+# Measured on the first delivery: invoice dates 2024-08-05 to 2026-07-13 and
+# 2026-07-14 to 2026-10-08, no invoice number in both files; invoiced total
+# $30,664,076.70 and $2,118,436.57; 17 ship-to accounts across 5 states.
+
+# ---- Source identity -------------------------------------------------------
+key: wholesaler.curascript.invoice
+name: CuraScript SD - Daily Sales Audit Report
+vendor: CuraScript SD
+group: "1 Wholesalers"
+catalog_names: ['Cura', 'CSD', 'CuraScript']
+lifecycle: active
+# Irregular: requested from the account manager, not downloaded weekly. null
+# is never alerted on.
+expected_cadence_days: null
+
+filename_patterns:
+  - 'curaa?[ _].*sagebrush'
+
+# No natural key that both shapes carry.
+natural_key: []
+notes: >
+  Keyless because the two report shapes do not share a line identifier.
+  In the 44-column shape (invoice_credit_number, vendor_line_number) is unique,
+  7,370 of 7,370, but the 42-column shape has no Line Number, and every
+  variant must declare every key column. Candidates tested on the 42-column
+  file (473 rows): invoice + NDC (3 extra rows), invoice + item number (3),
+  invoice + NDC + lot (1); invoice + NDC + lot + quantity is unique there but
+  is 9 rows short of unique on the 44-column file without the lot. Neither
+  file has a byte-identical duplicate row. Identity is therefore every landed
+  column plus an occurrence number. Asking CuraScript to keep Line Number in
+  the report would let this take a key.
+
+on_new_column: warn
+on_missing_column: fail
+
+event_date: invoice_date
+# The filenames state their window in words ("8 6 2024 thru 7 14 2026") that
+# the filename parser does not read, so the window is the data's own.
+coverage: data
+# Deliveries are ad hoc extracts for whatever window was asked for, in two
+# shapes whose rows can never share an identity. Nothing is retired on absence.
+vanish: false
+
+variants:
+  - name: sales_audit_44
+    description: >
+      44 columns with Line Number, as in the 2024-2026 workbook.
+    detect:
+      require_all: ['Invoice Credit Number', 'Original Invoice Number', 'Line Number', 'Ship To Number']
+    read:
+      sheet: "with Original Doc Numbers"
+      number_repeated_headers: true
+    columns:
+      - target: invoice_date
+        sources: ['Invoice Date']
+        type: date
+        date_formats: ['%Y-%m-%d', '%m/%d/%Y']
+        required: true
+      - target: invoice_credit_number
+        sources: ['Invoice Credit Number']
+        type: text
+        required: true
+        description: >
+          The invoice, or the credit memo for a return. A return is its own document with a negative quantity; `Original Invoice Number` points back at the sale.
+      - target: vendor_line_number
+        sources: ['Line Number']
+        type: text
+        required: true
+        description: >
+          The line within the invoice, `000010`, `000020`. With the invoice number it is unique in the 2024-2026 file (7,370 of 7,370). The later report shape does not carry it.
+      - target: order_date
+        sources: ['Order Date']
+        type: date
+        date_formats: ['%Y-%m-%d', '%m/%d/%Y']
+      - target: order_number
+        sources: ['Order Number']
+        type: text
+      - target: original_order_number
+        sources: ['Original Order Number']
+        type: text
+      - target: original_invoice_number
+        sources: ['Original Invoice Number']
+        type: text
+      - target: customer_po
+        sources: ['Customer PO']
+        type: text
+      - target: bill_to_num
+        sources: ['Bill To Num']
+        type: text
+      - target: ship_to_number
+        sources: ['Ship To Number']
+        type: text
+        required: true
+        description: >
+          The CuraScript account the order shipped to, ten digits with a leading zero. This is the account number the clinical team quotes without the zero (120090224 Connecticut, 120090223 South Carolina, 120089567 Nevada). 17 ship-to accounts in the first delivery, all but one under a single bill-to.
+      - target: ship_to_name
+        sources: ['Ship To Name']
+        type: text
+      - target: ship_to_address
+        sources: ['Ship To Address']
+        type: text
+        description: >
+          A clinic or pharmacy address, never a patient's.
+      - target: ship_to_city
+        sources: ['Ship To City']
+        type: text
+      - target: ship_to_state
+        sources: ['Ship To State']
+        type: text
+      - target: ship_to_zip_code
+        sources: ['Ship To Zip Code']
+        type: text
+      - target: sales_rep
+        sources: ['Sales Rep']
+        type: text
+        pii: quasi
+        description: >
+          CuraScript's account representative.
+      - target: bp_number
+        sources: ['BP Number']
+        type: text
+      - target: bill_to_number
+        sources: ['Bill To Number']
+        type: text
+      - target: bill_to_name
+        sources: ['Bill To Name']
+        type: text
+      - target: payer_party_chain
+        sources: ['Payer Party (Chain)']
+        type: text
+      - target: payer_name
+        sources: ['Payer Name']
+        type: text
+      - target: ndc
+        sources: ['Item NDC']
+        type: ndc
+        required: true
+      - target: item_number
+        sources: ['Item Number']
+        type: text
+      - target: product_description
+        sources: ['Product Description']
+        type: text
+      - target: item_form
+        sources: ['Item Form']
+        type: text
+        description: >
+          The selling unit: `EA`, `BX` or `PAK`.
+      - target: agreement_number_so
+        sources: ['Agreement Number (SO)']
+        type: text
+      - target: agreement_number_inv
+        sources: ['Agreement Number (INV)']
+        type: text
+      - target: agreement_description_inv
+        sources: ['Agreement Description (INV)']
+        type: text
+        description: >
+          The price agreement the line was invoiced under. A 340B agreement says so in this text; a line with no agreement was not bought on contract.
+      - target: vendor_name
+        sources: ['VENDOR NAME']
+        type: text
+        description: >
+          The manufacturer.
+      - target: payment_terms
+        sources: ['Payment Terms']
+        type: text
+        description: >
+          The terms code. The report repeats this header for the description; see `number_repeated_headers`.
+      - target: payment_terms_description
+        sources: ['Payment Terms (2)']
+        type: text
+      - target: quantity_shipped_returned
+        sources: ['Quantity Shipped Returned']
+        type: decimal
+        required: true
+        control_total: true
+        description: >
+          Negative on a return: 1,350 of 7,370 lines in the 2024-2026 file, 50 of 473 in the next.
+      - target: unit_sell_price
+        sources: ['Unit Sell Price']
+        type: decimal
+        description: >
+          Up to eleven decimal places in the workbook; stored at the quantity scale (six). Quantity times this equals the invoiced extended price to the cent on every line.
+      - target: extended_sell_price_inv
+        sources: ['Extended Sell Price (INV)']
+        type: currency
+        required: true
+        control_total: true
+        description: >
+          What was invoiced. This is the purchase amount.
+      - target: extended_sell_so
+        sources: ['Extended Sell (SO)']
+        type: currency
+        control_total: true
+        description: >
+          The sales-order value. Differs from the invoiced value on 290 of 7,843 lines; not the purchase amount.
+      - target: wac_price
+        sources: ['WAC Price']
+        type: currency
+      - target: cash_discount_pct
+        sources: ['Cash Discount %']
+        type: decimal
+      - target: tax_charged
+        sources: ['Tax Charged']
+        type: currency
+        description: >
+          Empty on every row of the first delivery.
+      - target: ship_fee_charged
+        sources: ['Ship Fee Charged']
+        type: currency
+        control_total: true
+      - target: sales_credit_reason_description
+        sources: ['Sales Credit Reason Desctiption']
+        type: text
+        description: >
+          The vendor's spelling. Filled on credits.
+      - target: new_agreement_number
+        sources: ['New Agreement Number']
+        type: text
+        description: >
+          Empty on every row of the first delivery, as are the three columns after it.
+      - target: new_expected_terms
+        sources: ['New Expected Terms']
+        type: text
+      - target: discount_markup_pct
+        sources: ['Discount/Markup %']
+        type: text
+      - target: new_expected_sales_price
+        sources: ['New Expected Sales Price']
+        type: text
+
+  - name: sales_audit_42_lots
+    description: >
+      42 columns with lot number and expiry and no Line Number, as in the
+      July to October 2026 workbook.
+    detect:
+      require_all: ['Invoice Credit Number', 'Original Invoice Number', 'Lot Number', 'Ship To Number']
+      require_none: ['Line Number']
+    read:
+      sheet: "with Original Doc Numbers"
+      number_repeated_headers: true
+    columns:
+      - target: invoice_date
+        sources: ['Invoice Date']
+        type: date
+        date_formats: ['%Y-%m-%d', '%m/%d/%Y']
+        required: true
+      - target: invoice_credit_number
+        sources: ['Invoice Credit Number']
+        type: text
+        required: true
+        description: >
+          The invoice, or the credit memo for a return. A return is its own document with a negative quantity; `Original Invoice Number` points back at the sale.
+      - target: order_date
+        sources: ['Order Date']
+        type: date
+        date_formats: ['%Y-%m-%d', '%m/%d/%Y']
+      - target: order_number
+        sources: ['Order Number']
+        type: text
+      - target: original_order_date
+        sources: ['Original Order Date']
+        type: date
+        date_formats: ['%Y%m%d']
+        description: >
+          Written as eight digits, year first (`20260714`).
+      - target: original_order_number
+        sources: ['Original Order Number']
+        type: text
+      - target: original_invoice_number
+        sources: ['Original Invoice Number']
+        type: text
+      - target: customer_po
+        sources: ['Customer PO']
+        type: text
+      - target: bill_to_num
+        sources: ['Bill To Num']
+        type: text
+      - target: ship_to_number
+        sources: ['Ship To Number']
+        type: text
+        required: true
+        description: >
+          The CuraScript account the order shipped to, ten digits with a leading zero. This is the account number the clinical team quotes without the zero (120090224 Connecticut, 120090223 South Carolina, 120089567 Nevada). 17 ship-to accounts in the first delivery, all but one under a single bill-to.
+      - target: ship_to_name
+        sources: ['Ship To Name']
+        type: text
+      - target: ship_to_address
+        sources: ['Ship To Address']
+        type: text
+        description: >
+          A clinic or pharmacy address, never a patient's.
+      - target: ship_to_city
+        sources: ['Ship To City']
+        type: text
+      - target: ship_to_state
+        sources: ['Ship To State']
+        type: text
+      - target: ship_to_zip_code
+        sources: ['Ship To Zip Code']
+        type: text
+      - target: bp_number
+        sources: ['BP Number']
+        type: text
+      - target: bill_to_number
+        sources: ['Bill To Number']
+        type: text
+      - target: bill_to_name
+        sources: ['Bill To Name']
+        type: text
+      - target: payer_party_chain
+        sources: ['Payer Party (Chain)']
+        type: text
+      - target: payer_name
+        sources: ['Payer Name']
+        type: text
+      - target: ndc
+        sources: ['Item NDC']
+        type: ndc
+        required: true
+      - target: item_number
+        sources: ['Item Number']
+        type: text
+      - target: product_description
+        sources: ['Product Description']
+        type: text
+      - target: item_form
+        sources: ['Item Form']
+        type: text
+        description: >
+          The selling unit: `EA`, `BX` or `PAK`.
+      - target: lot_number
+        sources: ['Lot Number']
+        type: text
+      - target: lot_exp_date
+        sources: ['Lot Exp Date']
+        type: date
+        date_formats: ['%Y-%m-%d', '%m/%d/%Y']
+      - target: agreement_number_so
+        sources: ['Agreement Number (SO)']
+        type: text
+      - target: agreement_number_inv
+        sources: ['Agreement Number (INV)']
+        type: text
+      - target: agreement_description_inv
+        sources: ['Agreement Description (INV)']
+        type: text
+        description: >
+          The price agreement the line was invoiced under. A 340B agreement says so in this text; a line with no agreement was not bought on contract.
+      - target: vendor_name
+        sources: ['VENDOR NAME']
+        type: text
+        description: >
+          The manufacturer.
+      - target: payment_terms
+        sources: ['Payment Terms']
+        type: text
+        description: >
+          The terms code. The report repeats this header for the description; see `number_repeated_headers`.
+      - target: payment_terms_description
+        sources: ['Payment Terms (2)']
+        type: text
+      - target: quantity_shipped_returned
+        sources: ['Quantity Shipped Returned']
+        type: decimal
+        required: true
+        control_total: true
+        description: >
+          Negative on a return: 1,350 of 7,370 lines in the 2024-2026 file, 50 of 473 in the next.
+      - target: unit_sell_price
+        sources: ['Unit Sell Price']
+        type: decimal
+        description: >
+          Up to eleven decimal places in the workbook; stored at the quantity scale (six). Quantity times this equals the invoiced extended price to the cent on every line.
+      - target: extended_sell_price_inv
+        sources: ['Extended Sell Price (INV)']
+        type: currency
+        required: true
+        control_total: true
+        description: >
+          What was invoiced. This is the purchase amount.
+      - target: extended_sell_so
+        sources: ['Extended Sell (SO)']
+        type: currency
+        control_total: true
+        description: >
+          The sales-order value. Differs from the invoiced value on 290 of 7,843 lines; not the purchase amount.
+      - target: wac_price
+        sources: ['WAC Price']
+        type: currency
+      - target: sales_credit_reason_description
+        sources: ['Sales Credit Reason Desctiption']
+        type: text
+        description: >
+          The vendor's spelling. Filled on credits.
+      - target: new_agreement_number
+        sources: ['New Agreement Number']
+        type: text
+        description: >
+          Empty on every row of the first delivery, as are the three columns after it.
+      - target: new_expected_terms
+        sources: ['New Expected Terms']
+        type: text
+      - target: discount_markup_pct
+        sources: ['Discount/Markup %']
+        type: text
+      - target: new_expected_sales_price
+        sources: ['New Expected Sales Price']
+        type: text

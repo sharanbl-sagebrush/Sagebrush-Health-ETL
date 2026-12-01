@@ -441,6 +441,29 @@ def _is_blank(row: RawRow) -> bool:
     return all(v is None or str(v).strip() == "" for v in row.values)
 
 
+def _number_repeated(header: list[str]) -> list[str]:
+    """Suffix the second and later occurrence of a header with its number.
+
+    >>> _number_repeated(["Payment Terms", "Qty", "payment terms", ""])
+    ['Payment Terms', 'Qty', 'payment terms (2)', '']
+
+    Occurrences are counted on the normalized name, the form the header index
+    compares, so two spellings that would collide there are told apart here.
+    An empty header is left alone: it is not a column a spec can name.
+    """
+    seen: dict[str, int] = {}
+    out: list[str] = []
+    for cell in header:
+        text = "" if cell is None else str(cell)
+        key = normalize_header(text)
+        if not key:
+            out.append(text)
+            continue
+        seen[key] = seen.get(key, 0) + 1
+        out.append(text if seen[key] == 1 else f"{text} ({seen[key]})")
+    return out
+
+
 def open_source(
     source: Path | BinaryIO,
     read: ReadSpec,
@@ -469,6 +492,9 @@ def open_source(
         header, rows = _excel_header_and_rows(source, read, sheet)
     else:
         header, rows = _csv_header_and_rows(source, read)
+
+    if read.number_repeated_headers:
+        header = _number_repeated(header)
 
     if not read.skip_trailing_blank_rows:
         return header, rows

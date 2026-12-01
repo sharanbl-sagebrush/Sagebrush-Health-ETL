@@ -1,0 +1,202 @@
+# Pharmaforce orders detail: the replenishment purchase orders Pharmaforce
+# places with the wholesalers on behalf of each contract pharmacy.
+#
+# Why it is a source: it is the only Pharmaforce report that names the
+# WHOLESALER ACCOUNT each pharmacy is replenished on. The claims report names
+# the pharmacy but no account, so until this report the Pharmaforce pharmacies'
+# accounts in the ABC, Cardinal and McKesson purchase data could be tied to a
+# covered entity only through the Master COGS List or the account's name.
+# First delivered 2026-11-30 (two files, 01/01/2023 to 11/30/2026).
+#
+# ONE spec for both site files, as for the claims: Fire Mesa and Southington
+# arrive as separate extracts with the same 28 columns, and every row carries
+# its Covered Entity.
+#
+# Measured on the first delivery (7,072 rows: 6,699 Fire Mesa, 373 Southington):
+#   - (PO #, NDC) is unique across both files together: 7,072 of 7,072. No PO
+#     number appears under both entities.
+#   - 58 (wholesaler, account) pairs, each belonging to exactly one pharmacy
+#     and one covered entity; no pharmacy has two accounts at one wholesaler.
+#   - Account # is ten digits for Cardinal, nine for ABC, six for McKesson.
+#     29 Southington rows carry a suffix (`2057xxxxxx_2`); the column is text
+#     and is stored as delivered. A join to the purchase data compares the
+#     leading digits with leading zeros dropped (ABC's own report pads to ten).
+#   - 3,398 of 7,072 lines are `Item Cancelled`; a cancelled line keeps its
+#     ordered quantity and has no billed quantity. Sum billed, not ordered.
+#   - 34 lines are returns, written as a negative quantity and `$-12.34`.
+#   - No patient columns. `Submitted By` is the ordering user's login.
+
+# ---- Source identity -------------------------------------------------------
+key: tpa.pharmaforce.orders
+name: Pharmaforce - Orders Detail
+vendor: Pharmaforce
+group: "4 TPA"
+catalog_names: ['Pharmaforce - Firemesa Orders Detail', 'Pharmaforce - Southington Orders Detail']
+# paused, like the claims: the 340B program is halted (2026-11-17) and the
+# last purchase order in the first delivery is dated 2026-10-21. The report
+# is on the weekly list (cadence 7); paused only silences the stale alert
+# while there is nothing to order. A file that arrives still loads, and the
+# freshness check then says to set this back to active.
+lifecycle: paused
+expected_cadence_days: 7
+
+filename_patterns:
+  - 'pharmaforce.*ordersdetail'
+
+# One row per purchase-order line. Probed unique across both site files of the
+# first delivery (7,072 of 7,072).
+natural_key: [po_number, ndc]
+
+on_new_column: warn
+on_missing_column: fail
+
+# The PO date is when the order was placed. The filename states the window the
+# report was run for (`01012023-11302026`).
+event_date: po_date
+coverage: filename
+# No vanish, as for the Pharmaforce claims: one source arrives as two site
+# files, and an order line that left the report is a question for Pharmaforce,
+# not something to retire silently. A line whose status moves (Open, then
+# Acknowledged, then Billed) is a correction and supersedes the earlier row.
+vanish: false
+
+variants:
+  - name: orders_28
+    description: >
+      28 columns, identical for both site deliveries.
+    detect:
+      require_all: ['PO #', 'Account #', 'Wholesaler', 'Covered Entity', 'Item Status']
+    columns:
+      - target: po_number
+        sources: ['PO #']
+        type: text
+        required: true
+      - target: source_po_number
+        sources: ['Source PO #']
+        type: text
+        description: >
+          The wholesaler's or pharmacy's own reference for the order, in
+          several formats. Blank on four lines in five.
+      - target: submitted_by
+        sources: ['Submitted By']
+        type: text
+        pii: quasi
+        description: >
+          The login that placed the order. A staff or system user, never a
+          patient.
+      - target: account_type
+        sources: ['Account Type']
+        type: text
+        description: >
+          `340B` on every row of the first delivery.
+      - target: covered_entity
+        sources: ['Covered Entity']
+        type: text
+        required: true
+        description: >
+          The Pharmaforce entity name, the same two as in the claims: Fire
+          Mesa (STD891281, South Carolina and Nevada) and Southington Clinic
+          CT (STD06489). The report carries no OPAID, so the 340B id comes
+          from this name.
+      - target: pharmacy
+        sources: ['Pharmacy']
+        type: text
+        required: true
+        description: >
+          The contract pharmacy the order replenishes, ending in Pharmaforce's
+          own id for it, `(#1234)`. The claims report writes pharmacy names
+          differently: none of the 39 names here equals a claims name, with or
+          without the id.
+      - target: po_date
+        sources: ['PO Date']
+        type: date
+        date_formats: ['%m/%d/%Y']
+        required: true
+      - target: po_status
+        sources: ['PO Status']
+        type: text
+      - target: account_number
+        sources: ['Account #']
+        type: text
+        required: true
+        description: >
+          The wholesaler account the order was placed on. This is the column
+          that ties a pharmacy's account in the purchase data to a covered
+          entity. Text: stored as delivered, suffix and all.
+      - target: wholesaler
+        sources: ['Wholesaler']
+        type: text
+        required: true
+        description: >
+          `CardinalHealth`, `AmerisourceBergen` or `McKesson Pharmaceuticals`.
+          An account number is only meaningful together with this.
+      - target: ndc
+        sources: ['NDC']
+        type: ndc
+        required: true
+      - target: drug_name
+        sources: ['Drug Name']
+        type: text
+      - target: mfg_name
+        sources: ['Mfg. Name']
+        type: text
+      - target: item_status
+        sources: ['Item Status']
+        type: text
+        description: >
+          `Item Cancelled` on 3,398 of 7,072 lines. Only billed and complete
+          lines are purchases.
+      - target: status_type_code
+        sources: ['Status Type Code']
+        type: text
+      - target: qty_ordered
+        sources: ['Qty Ord.']
+        type: decimal
+        control_total: true
+      - target: qty_acknowledged
+        sources: ['Qty Ack.']
+        type: decimal
+        control_total: true
+      - target: qty_billed
+        sources: ['Qty Billed']
+        type: decimal
+        control_total: true
+      - target: qty_received
+        sources: ['Qty Rec.']
+        type: decimal
+        control_total: true
+      - target: ack_date
+        sources: ['Ack. Date']
+        type: date
+        date_formats: ['%m/%d/%Y']
+      - target: billed_date
+        sources: ['Billed Date']
+        type: date
+        date_formats: ['%m/%d/%Y']
+      - target: pkg_price
+        sources: ['Pkg Price']
+        type: currency
+      - target: total_ordered_price
+        sources: ['Total Ordered Price']
+        type: currency
+        control_total: true
+      - target: ack_price
+        sources: ['Ack. Price']
+        type: currency
+      - target: total_ack_pkg_price
+        sources: ['Total Ack. Pkg Price']
+        type: currency
+        control_total: true
+      - target: billed_price
+        sources: ['Billed Price']
+        type: currency
+      - target: total_billed_pkg_price
+        sources: ['Total Billed Pkg Price']
+        type: currency
+        control_total: true
+      - target: invoice_number
+        sources: ['Invoice #']
+        type: text
+        description: >
+          The wholesaler's invoice for the line, blank until it is billed.
+          Text: ten values end in letters.

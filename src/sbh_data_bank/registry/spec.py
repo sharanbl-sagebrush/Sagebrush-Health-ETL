@@ -523,6 +523,14 @@ class ReadSpec(BaseModel):
     footer: FooterPolicy = FooterPolicy.NONE
     """Whether the last row is a totals line, and its figures a control check."""
 
+    number_repeated_headers: bool = False
+    """Give a header that appears more than once its occurrence number from
+    the second on: ``Payment Terms``, ``Payment Terms (2)``. CuraScript's sales
+    audit report has the payment terms code and its description under the
+    same header. Off, a repeated header refuses the file (the header index
+    never answers a lookup with a guess); on, the spec names each occurrence
+    explicitly, and the numbered header is what is recorded for the file."""
+
     # Rejects a read block that locates the header two different ways.
     @model_validator(mode="after")
     def _check_header_location(self) -> Self:

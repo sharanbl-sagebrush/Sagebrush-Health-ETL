@@ -369,3 +369,33 @@ the end, one bullet per day or event, as before.
   the null-literal scan found 0, and `verify_load.py` found 0 row-count
   mismatches (`docs/decision-record.md`, "The CMS ASP crosswalk is a
   source")
+- 2026-11-30: **the Pharmaforce orders detail is a source.** A 23rd
+  spec, `tpa.pharmaforce.orders`: the replenishment purchase orders
+  Pharmaforce places for each contract pharmacy, and the only
+  Pharmaforce report that names the wholesaler account. Two files
+  (Fire Mesa, Southington; 01/01/2023 to 11/30/2026) committed by hand
+  from `Original Files/11302026`: 7,072 rows current, 0 quarantined,
+  `verify_load.py` 0 mismatches. Key `(po_number, ndc)`, unique across
+  both files; no vanish; `paused` like the claims, cadence 7. It names
+  58 (wholesaler, account) pairs, each one pharmacy and one covered
+  entity. Against the purchase views, 48 accounts ($9,739,728.42 at
+  all dates; 22 accounts and $3,353,782.92 since 2025-01-01) that
+  neither the clinical team's list nor the Wellpartner invoices
+  identified now tie to a covered entity. The scheduled jobs do not
+  know the spec until the image is rebuilt. The PRxP file delivered
+  beside it (`PRXP wholesaler account details.xlsx`) is a contract
+  pharmacy registration list with no account column and is not loaded
+- 2026-11-30: **CuraScript SD is a source.** A 24th spec,
+  `wholesaler.curascript.invoice`, for the Daily Sales Audit Report the
+  account manager sent (reporting access had been removed, so Cura was
+  never ingested). Two workbooks committed by hand from
+  `Original Files/11302026`: 7,370 lines (2024-08-05 to 2026-07-13)
+  and 473 (2026-07-14 to 2026-10-08), no invoice in both, 0
+  quarantined, $32,782,513.27 invoiced, `verify_load.py` 0 mismatches.
+  The first workbook's two sheets hold the same 7,370 lines; the spec
+  reads `with Original Doc Numbers`, the sheet both have. Keyless: the
+  later shape drops Line Number. The report repeats the header
+  `Payment Terms`, which the header index refuses, so `ReadSpec` gains
+  `number_repeated_headers` (off by default; on, the second occurrence
+  is `Payment Terms (2)` and the spec names it). 17 ship-to accounts,
+  among them the three CSD accounts on the clinical team's list
