@@ -83,6 +83,7 @@ variant must match; zero raises `NoVariantMatchedError`, several raise
 | `delimiter` | Default `,`. |
 | `skip_trailing_blank_rows` | Default `true`. Drops fully empty rows at the end of the file. |
 | `footer` | `none` (default) or `totals_row`. See `FooterPolicy`. |
+| `ends_at_blank_row` | Default `false`. The data ends at the first fully blank row and nothing after it is read: a hand-kept sheet with totals and notes under the data after a gap. Off, an interior blank row quarantines. Rosemont. |
 | `number_repeated_headers` | Default `false`. A header that appears more than once gets its occurrence number from the second on (`Payment Terms`, `Payment Terms (2)`), so the spec can name each. Off, a repeated header refuses the file. CuraScript. |
 
 ### ColumnSpec — one column

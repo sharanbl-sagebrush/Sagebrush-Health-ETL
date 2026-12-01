@@ -441,6 +441,19 @@ def _is_blank(row: RawRow) -> bool:
     return all(v is None or str(v).strip() == "" for v in row.values)
 
 
+def _until_blank(rows: Iterator[RawRow]) -> Iterator[RawRow]:
+    """The rows before the first fully blank one; the rest is never read.
+
+    For a sheet somebody keeps by hand, where totals and notes sit under the
+    data after a gap. Declared by the spec (``ends_at_blank_row``), never
+    guessed.
+    """
+    for row in rows:
+        if _is_blank(row):
+            return
+        yield row
+
+
 def _number_repeated(header: list[str]) -> list[str]:
     """Suffix the second and later occurrence of a header with its number.
 
@@ -495,6 +508,9 @@ def open_source(
 
     if read.number_repeated_headers:
         header = _number_repeated(header)
+
+    if read.ends_at_blank_row:
+        rows = _until_blank(rows)
 
     if not read.skip_trailing_blank_rows:
         return header, rows

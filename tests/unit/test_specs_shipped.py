@@ -316,7 +316,12 @@ class TestAllSpecsAreSound:
         The one sanctioned exception is a declared hand-off: a recognise_only
         variant whose ``loaded_by`` names the owner accepts the owner's shape
         on purpose (the two Cardinal specs, each naming the other).
+
+        The other is the pair in ``same_shape_by_decision``: the two Rosemont
+        stores send the same workbook and are kept as two sources at the
+        developer's word (2026-12-01), so only the filename tells them apart.
         """
+        same_shape_by_decision = {frozenset({"tpa.rosemont.claims", "tpa.rosemontlv.claims"})}
         shapes = []
         for spec in registry:
             for variant in spec.variants:
@@ -326,6 +331,8 @@ class TestAllSpecsAreSound:
         for owner_key, variant_name, headers in shapes:
             for other in registry:
                 if other.key == owner_key:
+                    continue
+                if frozenset({other.key, owner_key}) in same_shape_by_decision:
                     continue
                 for candidate in other.variants:
                     if candidate.loaded_by == owner_key:

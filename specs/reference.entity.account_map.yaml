@@ -1,0 +1,96 @@
+# Entity mapping - wholesaler accounts.
+#
+# One row per wholesaler account: which clinic or contract pharmacy it buys
+# for, the covered entity that owns its purchases, and whether it is a 340B
+# or a WAC account. Purchases name a place only by account number, so this
+# sheet is what ties a purchase to a covered entity.
+#
+# Kept by hand in `sbh_entity_mapping.xlsx` (sheet `account_map`), built
+# 2026-12-01 from the developer's location worksheet, the clinical team's
+# account list, the buy-and-bill staff, the Pharmaforce orders report and
+# WellPartner's invoices. A corrected workbook goes in a new dated folder
+# and replaces the earlier one row by row.
+
+key: reference.entity.account_map
+name: Entity mapping - wholesaler accounts
+vendor: Sagebrush Health
+group: Reference
+catalog_names: ["Entity mapping"]
+lifecycle: active
+# Changes when somebody learns something, not on a schedule.
+expected_cadence_days: null
+filename_patterns:
+  - "sbh_entity_mapping"
+
+# One row per account at one wholesaler. Account numbers are kept as the
+# wholesaler prints them (ABC and CuraScript with leading zeros).
+natural_key: [wholesaler, account_number]
+on_new_column: warn
+on_missing_column: fail
+# A snapshot: the workbook is the whole map as of the day it was saved, and
+# an account taken out of it is retired.
+event_date: as_of
+coverage: as_of
+vanish: true
+# The workbook is written by a script and then edited in Excel, so its
+# creation stamp is the day it was first generated; the last-saved stamp is
+# the day the map was true. A dated upload folder still comes first.
+as_of_source: xlsx_modified
+# The purchase total is a figure worked out when the sheet was built, there
+# to sort by. It moves with every new invoice and says nothing about the map.
+row_hash_exclude: [purchases_in_period]
+
+variants:
+  - name: account_map
+    description: >
+      The `account_map` sheet. The same workbook's `location_map` sheet is
+      loaded by reference.entity.location_map.
+    detect:
+      require_all: ["wholesaler", "account_number", "site_type", "covered_entity", "program"]
+    read:
+      sheet: "account_map"
+    columns:
+      - target: wholesaler
+        sources: ["wholesaler"]
+        type: text
+        required: true
+        description: ABC, Cardinal, McKesson or CuraScript.
+      - target: account_number
+        sources: ["account_number"]
+        type: text
+        required: true
+      - target: account_name
+        sources: ["account_name"]
+        type: text
+      - target: site_type
+        sources: ["site_type"]
+        type: text
+        required: true
+        description: >
+          clinic, contract pharmacy, not stated (entity known, site not) or
+          not assigned (nothing known).
+      - target: site
+        sources: ["site"]
+        type: text
+        description: >
+          The clinic code (NV, CT, SC, DTC, or several joined with +) or the
+          contract pharmacy's name.
+      - target: covered_entity
+        sources: ["covered_entity"]
+        type: text
+        description: >
+          The HRSA 340B id that owns the account's purchases. Empty when
+          nobody has said; such an account is reported as unassigned and
+          counted for no entity.
+      - target: program
+        sources: ["program"]
+        type: text
+        description: 340B, WAC or not stated.
+      - target: purchases_in_period
+        sources: ["purchases 2025-01-01 to 2026-10-20"]
+        type: decimal
+      - target: basis
+        sources: ["basis"]
+        type: text
+        max_length: 2000
+        description: Where the row's answer came from.

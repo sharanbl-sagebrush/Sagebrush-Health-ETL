@@ -1,0 +1,79 @@
+# Entity mapping - locations, departments and entity names.
+#
+# Dispensing, clinical, billing and TPA data name a place by a location, a
+# department or an entity name, never by a wholesaler account. This sheet
+# has one row for every such value in every source, with the clinic and the
+# covered entity it belongs to, so that usage can be set beside purchases
+# (reference.entity.account_map) under the same covered entity.
+#
+# Kept by hand in `sbh_entity_mapping.xlsx` (sheet `location_map`). Rows the
+# developer did not recognise are left without a clinic or an entity on
+# purpose (2026-12-01); they count for no entity.
+
+key: reference.entity.location_map
+name: Entity mapping - locations
+vendor: Sagebrush Health
+group: Reference
+catalog_names: ["Entity mapping"]
+lifecycle: active
+expected_cadence_days: null
+filename_patterns:
+  - "sbh_entity_mapping"
+
+# The source, the column or pair of columns the value sits in, and the value
+# (two values where the source names a place with a code and a description).
+# Unique across the 474 rows of the first workbook.
+natural_key: [source, source_columns, value_1, value_2]
+on_new_column: warn
+on_missing_column: fail
+event_date: as_of
+coverage: as_of
+vanish: true
+# See reference.entity.account_map: the last-saved stamp is the day the map
+# was true.
+as_of_source: xlsx_modified
+# How many rows of the source carried the value when the sheet was built.
+row_hash_exclude: [data_rows]
+
+variants:
+  - name: location_map
+    description: >
+      The `location_map` sheet. The same workbook's `account_map` sheet is
+      loaded by reference.entity.account_map.
+    detect:
+      require_all: ["source", "columns", "value_1", "value_2", "clinic"]
+    read:
+      sheet: "location_map"
+    columns:
+      - target: source
+        sources: ["source"]
+        type: text
+        required: true
+        description: The key of the source spec the value comes from.
+      - target: source_columns
+        sources: ["columns"]
+        type: text
+        required: true
+        description: >
+          The column the value sits in, or two joined with ` + ` when the
+          source gives a code and a description (`dept + deptdesc`).
+      - target: value_1
+        sources: ["value_1"]
+        type: text
+      - target: value_2
+        sources: ["value_2"]
+        type: text
+      - target: clinic
+        sources: ["clinic"]
+        type: text
+        description: NV, CT, SC or DTC. Empty when the place is not one of ours or is unknown.
+      - target: covered_entity
+        sources: ["covered_entity"]
+        type: text
+      - target: data_rows
+        sources: ["data rows"]
+        type: integer
+      - target: note
+        sources: ["note"]
+        type: text
+        max_length: 2000

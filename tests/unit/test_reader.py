@@ -27,6 +27,30 @@ class TestLegacyWorkbookCells:
         )
 
 
+class TestEndsAtBlankRow:
+    """Rosemont's claim sheets carry totals and notes under the claims, after
+    a run of empty rows. A spec that says so stops reading at the gap."""
+
+    def _csv(self, tmp_path):
+        path = tmp_path / "claims.csv"
+        path.write_text("Rx,Paid\n1,10\n2,20\n,\n,\n,30\n", encoding="utf-8")
+        return path
+
+    def test_off_the_gap_and_the_totals_line_come_through(self, tmp_path):
+        from sbh_data_bank.ingest.reader import open_source
+        from sbh_data_bank.registry.spec import ReadSpec
+
+        _, rows = open_source(self._csv(tmp_path), ReadSpec())
+        assert len(list(rows)) == 5
+
+    def test_on_the_read_stops_at_the_first_blank_row(self, tmp_path):
+        from sbh_data_bank.ingest.reader import open_source
+        from sbh_data_bank.registry.spec import ReadSpec
+
+        _, rows = open_source(self._csv(tmp_path), ReadSpec(ends_at_blank_row=True))
+        assert [r.values[0] for r in rows] == ["1", "2"]
+
+
 class TestRepeatedHeaders:
     """CuraScript's sales audit report has `Payment Terms` twice (the code,
     then its description). The header index refuses a repeated header, so a

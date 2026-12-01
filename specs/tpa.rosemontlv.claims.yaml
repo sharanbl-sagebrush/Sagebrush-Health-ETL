@@ -1,0 +1,232 @@
+# Rosemont Las Vegas - 340B Claims Detail.
+#
+# The Las Vegas store of Rosemont Specialty Pharmacy, kept apart from
+# tpa.rosemont.claims at the developer's word (2026-12-01): its own folder,
+# its own monthly workbook since 2024-02, its own tables.
+
+key: tpa.rosemontlv.claims
+name: Rosemont Las Vegas - 340B Claims Detail
+vendor: Rosemont Specialty Pharmacy
+group: "4 TPA"
+catalog_names: ['RosemontLv']
+# Not on the weekly upload list: the pharmacy sends one workbook per billing
+# cycle to the `etl` container of the storage account, and 340B dispensing
+# stopped 2026-10-20. Paused, so its silence is not an alert.
+lifecycle: paused
+expected_cadence_days: null
+filename_patterns:
+  - '340b-las-vegas-sb'
+
+# One row per prescription fill. Rx Number with Date Filled is unique in
+# every workbook (probed 2026-12-01). The same pair in two workbooks is a
+# fill carried into the next cycle, and the later workbook corrects it.
+natural_key: [rx_number, date_filled]
+on_new_column: warn
+# warn: the workbooks are assembled by hand and a cycle's sheet has 45 to 49
+# of these columns (23 in the earliest Las Vegas files). The three key
+# columns are `required`, so a sheet without them still stops.
+on_missing_column: warn
+event_date: date_filled
+# The filenames give the cycle as MMDDYY-MMDDYY, which the filename reader
+# does not take for a date, so the window is the fill dates in the file.
+coverage: data
+vanish: false
+# The files sit in one folder with no upload date. The workbook's last-saved
+# stamp is when the pharmacy finished it, and is after every fill in it.
+as_of_source: xlsx_modified
+
+variants:
+  - name: detailed_report
+    description: >
+      The claim lines sheet. The other sheets of the workbook (generic
+      copays, the pharmacy's invoice to Sagebrush, wholesaler invoices,
+      inventory on hand) are laid out by hand, differ from cycle to cycle
+      and are not loaded.
+    detect:
+      require_all: ['Rx Number', 'Date Filled', 'Dispensed Item NDC']
+    read:
+      sheet: "Detailed Report HIV"
+      # Totals and notes sit under the claims after a run of empty rows.
+      ends_at_blank_row: true
+    columns:
+      - target: current_transaction_status
+        sources: ['Current Transaction Status']
+        type: text
+      - target: pharmacy_name
+        sources: ['Pharmacy Name']
+        type: text
+      - target: date_written
+        sources: ['Date Written']
+        type: date
+        date_formats: ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%m/%d/%Y']
+      - target: date_filled
+        sources: ['Date Filled']
+        type: date
+        date_formats: ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%m/%d/%Y']
+        required: true
+      - target: rx_number
+        sources: ['Rx Number']
+        type: text
+        required: true
+      - target: refill_number
+        sources: ['Refill Number']
+        type: integer
+      - target: primary
+        sources: ['Primary']
+        type: text
+        description: >
+          The primary payer as the pharmacy names it.
+      - target: primary_third_party_pcn
+        sources: ['Primary Third Party PCN']
+        type: text
+      - target: ndc
+        sources: ['Dispensed Item NDC']
+        type: ndc
+        required: true
+      - target: prescribed_item
+        sources: ['Prescribed Item']
+        type: text
+      - target: dispensed_item_name
+        sources: ['Dispensed Item Name']
+        type: text
+      - target: patient_full_name
+        sources: ['Patient Full Name', 'Patient Full Name Last then First']
+        type: text
+        pii: direct
+      - target: patient_date_of_birth
+        sources: ['Patient Date of Birth']
+        type: date
+        date_formats: ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%m/%d/%Y']
+        pii: direct
+      - target: patient_gender
+        sources: ['Patient Gender']
+        type: text
+        pii: quasi
+      - target: patient_primary_category
+        sources: ['Patient Primary Category']
+        type: text
+      - target: prescriber_npi
+        sources: ['Prescriber NPI']
+        type: text
+      - target: prescriber_full_name
+        sources: ['Prescriber Full Name', 'Prescriber Full Name Last then First']
+        type: text
+      - target: prescriber_primary_address
+        sources: ['Prescriber Primary Address']
+        type: text
+      - target: prescriber_primary_city
+        sources: ['Prescriber Primary City']
+        type: text
+      - target: prescriber_primary_state
+        sources: ['Prescriber Primary State']
+        type: text
+      - target: prescriber_primary_zip
+        sources: ['Prescriber Primary Zip']
+        type: text
+      - target: prescriber_primary_phone
+        sources: ['Prescriber Primary Phone', 'Phone']
+        type: text
+      - target: origin
+        sources: ['Origin']
+        type: text
+      - target: lot_number
+        sources: ['Lot Number']
+        type: text
+      - target: lot_expiration_date
+        sources: ['Lot Expiration Date']
+        type: date
+        date_formats: ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%m/%d/%Y']
+      - target: refill_or_new
+        sources: ['Refill or New']
+        type: text
+      - target: refills_remaining
+        sources: ['Refills Remaining']
+        type: integer
+      - target: primary_third_party
+        sources: ['Primary Third Party']
+        type: text
+      - target: primary_third_party_bin
+        sources: ['Primary Third Party Bin']
+        type: text
+      - target: primary_group_number
+        sources: ['Primary Group Number']
+        type: text
+      - target: secondary_third_party
+        sources: ['Secondary Third Party']
+        type: text
+      - target: secondary_third_party_bin
+        sources: ['Secondary Third Party Bin']
+        type: text
+      - target: secondary_third_party_pcn
+        sources: ['Secondary Third Party PCN']
+        type: text
+      - target: secondary_group_number
+        sources: ['Secondary Group Number']
+        type: text
+      - target: tertiary_third_party
+        sources: ['Tertiary Third Party']
+        type: text
+      - target: tertiary_third_party_bin
+        sources: ['Tertiary Third Party Bin']
+        type: text
+      - target: tertiary_third_party_pcn
+        sources: ['Tertiary Third Party PCN']
+        type: text
+      - target: tertiary_group_number
+        sources: ['Tertiary Group Number']
+        type: text
+      - target: primary_remit_amount
+        sources: ['Primary Remit Amount']
+        type: currency
+      - target: secondary_remit_amount
+        sources: ['Secondary Remit Amount']
+        type: currency
+      - target: tertiary_remit_amount
+        sources: ['Tertiary Remit Amount']
+        type: currency
+      - target: patient_paid_amount
+        sources: ['Patient Paid Amount']
+        type: currency
+      - target: total_price_paid
+        sources: ['Total Price Paid']
+        type: currency
+        control_total: true
+      - target: dispensed_quantity
+        sources: ['Dispensed Quantity']
+        type: decimal
+      - target: days_supply
+        sources: ['Days Supply']
+        type: integer
+      - target: dispensed_item_stock_size
+        sources: ['Dispensed Item Stock Size']
+        type: decimal
+      - target: acquisition_cost
+        sources: ['Acquisition Cost']
+        type: text
+        description: >
+          What the pharmacy says the drug cost. Kept as text: a few
+          cells hold a word instead of an amount, and several cycles
+          have the values of this and the two columns beside it shifted
+          under each other's headers.
+      - target: dir_fee
+        sources: ['DIR Fee']
+        type: text
+      - target: dispense_fee
+        sources: ['Dispense Fee']
+        type: text
+      - target: patient_delivery_state
+        sources: ['Patient Delivery State', 'Patient State', 'Patient Primary State']
+        type: text
+        pii: quasi
+      - target: item_manufacturer
+        sources: ['Item Manufacturer']
+        type: text
+      - target: vendor
+        sources: ['Vendor']
+        type: text
+      - target: invoice_number
+        sources: ['Invoice #', 'Invoice Number']
+        type: text
+      - target: account
+        sources: ['Account']
+        type: text

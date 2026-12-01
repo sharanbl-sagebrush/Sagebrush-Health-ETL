@@ -531,6 +531,15 @@ class ReadSpec(BaseModel):
     never answers a lookup with a guess); on, the spec names each occurrence
     explicitly, and the numbered header is what is recorded for the file."""
 
+    ends_at_blank_row: bool = False
+    """The data ends at the first fully blank row, and nothing after it is
+    read. Rosemont's claim sheets are kept by hand: under the last claim come
+    up to 337 empty rows and then a line of totals and notes, which are not
+    claims and would otherwise quarantine and hold the file. Off, a blank
+    row in the middle of a file is an anomaly and quarantines. On only where
+    the file has been looked at: a blank row inside the data would end the
+    read early, so a source that sets this is checked for its row count."""
+
     # Rejects a read block that locates the header two different ways.
     @model_validator(mode="after")
     def _check_header_location(self) -> Self:

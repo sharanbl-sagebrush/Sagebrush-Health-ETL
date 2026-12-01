@@ -83,6 +83,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from sbh_data_bank.registry.loader import SpecRegistry  # noqa: E402
 from sbh_data_bank.store.config import SqlSettings, load_env_file  # noqa: E402
 from sbh_data_bank.store.connection import Database  # noqa: E402
+from sbh_data_bank.store.events import event_statements  # noqa: E402
 from sbh_data_bank.store.schema import (  # noqa: E402
     identity_columns_for,
     meta_statements,
@@ -109,6 +110,8 @@ def main() -> int:
     for spec in registry:
         for statement in table_statements(spec):
             statements.append((spec.key, statement))
+    # The common event views read the per-source views, so they come last.
+    statements.extend(("events", s) for s in event_statements())
 
     print(f"{len(registry)} specs -> {len(statements)} statements")
     for spec in registry:

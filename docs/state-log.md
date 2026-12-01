@@ -426,3 +426,47 @@ the end, one bullet per day or event, as before.
   row, 7,402 current, 2,912 superseded, `verify_layers.py` PASS,
   `verify_load.py` 0 mismatches. The open item of the entry above is
   closed
+- 2026-12-01: **Rosemont's two stores are sources, from the `etl`
+  container.** Finance: the wholesaler accounts named Pharma Buddies
+  are Rosemont Specialty Pharmacy, which is its own administrator. Its
+  workbooks sit in `ETL_Files/Rosemont/processed` (59) and
+  `ETL_Files/RosemontLv/processed` (32) of the `etl` container, which
+  the developer's Entra login cannot read; they were copied once over
+  SFTP with the local user the developer supplied (settings in `.env`)
+  into `Original Files/Rosemont etl container`. Two specs with one
+  column map, `tpa.rosemont.claims` and `tpa.rosemontlv.claims`, kept
+  apart at the developer's word, read the `Detailed Report HIV` sheet:
+  4,328 and 4,875 current claims, layer check PASS, one row
+  quarantined. The pair is the named exception in
+  `test_no_detector_accepts_another_specs_file`: same headers, told
+  apart by filename only. New read option `ends_at_blank_row` (off by
+  default): five workbooks carry totals and notes under the claims
+  after up to 337 empty rows. As-of is the workbook's last-saved
+  stamp; the filenames give the cycle as MMDDYY. NOT LOADED: the
+  history export `2024-07.db_Rosemont_08082024.xlsx` (fills 2022-12 to
+  2024-07, before the audit period), held at 49.5% quarantine because
+  its NDCs are numbers with the leading zeros gone; and the other
+  sheets of every workbook (generic copays, invoices, wholesaler
+  invoices including R&S, inventory on hand), which are laid out by
+  hand. OPEN: the covered entity of each store; a standing way to
+  fetch from `etl` (a reader role on that container for the job, then
+  a second container in the acquire step)
+- 2026-12-01: **the entity mapping is a reference source and the
+  common event views exist.** `sbh_entity_mapping.xlsx` (dated folder
+  `12012026`) loads as `reference.entity.account_map` (217 wholesaler
+  accounts) and `reference.entity.location_map` (474 location,
+  department and entity values), snapshots with vanish. Three views in
+  `store/events.py`, applied last by the migration:
+  `pres.event_purchase` (ABC, Cardinal, CuraScript, McKesson Custom
+  plus the invoice report for the two accounts Custom does not list),
+  `pres.event_claim` (Pharmaforce, WellPartner, PRxP, both Rosemont
+  stores) and `pres.event_administration` (WeInfuse administered; the
+  buy-and-bill report is a subset of it). Each row carries the mapped
+  clinic or site and covered entity; the per-source views are
+  unchanged. Checked: row counts equal the sources; purchases
+  2025-01-01 to 2026-10-20 are $43,153,559.29, the figure from the
+  four sources; McKesson through the view equals the invoice report
+  to the cent; the mapped entity equals the vendor's own 340B id on
+  every Pharmaforce, WellPartner and McKesson Custom row. Not yet in
+  the views: encounters, and quantities in billing units through the
+  crosswalk quarter in force

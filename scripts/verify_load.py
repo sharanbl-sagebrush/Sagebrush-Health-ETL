@@ -90,6 +90,10 @@ def _count_after_header(rows: list[list[Any]], read: ReadSpec) -> int | None:
     else:
         header_at = read.preamble_lines
     data = rows[header_at + 1 :]
+    if read.ends_at_blank_row:
+        # The spec says the data stops at the first blank row (Rosemont).
+        first_blank = next((i for i, row in enumerate(data) if _is_blank(row)), len(data))
+        data = data[:first_blank]
     while data and _is_blank(data[-1]):
         data.pop()
     return len(data)
