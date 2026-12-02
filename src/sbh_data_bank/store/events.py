@@ -40,7 +40,9 @@ What the views decide, and nothing more:
     ``drug_source`` says whose drug an administration used, decided in the
     order the developer set (2026-12-02): ``FPCC`` when the finance team's
     FPCC list carries an order for that patient and drug that this
-    administration answers; otherwise ``340B`` when the patient is on the
+    administration answers (an infusion is often several rows, one per vial
+    size, and every row of that patient, drug and day is marked with the
+    one the order was matched to); otherwise ``340B`` when the patient is on the
     Athena qualification list; otherwise ``not 340B``. FPCC comes first
     because most FPCC patients are on the Athena list as well, and their
     drug was bought by FPCC, not by us. ``340B`` here means the patient
@@ -56,8 +58,9 @@ What the views decide, and nothing more:
     seven days of the list's infusion date; an order with no infusion date
     takes the next administration within sixty days of the order date. An
     order the finance team marked ``include`` = 0 was never administered
-    and matches nothing. It carries no patient columns; join back to the
-    list by file and line.
+    and matches nothing. Of the patient it carries only WeInfuse's
+    identifier of the matched administration; join back to the list by
+    file and line.
 
 A row whose account or place the mapping does not know, or knows without an
 entity, has ``covered_entity`` NULL. It is counted for no entity and is found
@@ -229,7 +232,7 @@ def _name_key(expr: str) -> str:
 # Administrations as the two patient matches need them: Nevada only for the
 # FPCC list (every FPCC patient is a Nevada patient, developer 2026-12-02).
 _ADM_PATIENT = f"""
-    SELECT a.source_file_id, a.line_number, a.administration_date,
+    SELECT a.source_file_id, a.line_number, a.administration_date, a.patient_identifier,
         {_name_key("a.patient_last_name + a.patient_first_name")} AS name_key,
         COALESCE(a.date_of_birth, w.date_of_birth) AS dob,
         CAST(a.outer_ndc AS CHAR(11)) AS ndc, a.billing_code_hcpcs AS hcpcs_code
@@ -243,6 +246,8 @@ _ADM_PATIENT = f"""
         AND n.value_2 = a.location
         AND n.clinic = 'NV'"""
 
+# The administration view joins this view with HASH hints: left to itself the
+# optimiser looped over it once per administration (over ten minutes).
 # Every join below is an equality on plain columns (date of birth, name key,
 # drug key) so the database can hash it; an OR between NDC and billing code,
 # or a correlated NOT EXISTS, took the view from seconds to minutes. The
@@ -253,7 +258,7 @@ WITH adm AS ({_ADM_PATIENT}
 ),
 admk AS (
     SELECT d.source_file_id, d.line_number, d.administration_date, d.name_key, d.dob,
-        COALESCE(d.hcpcs_code, d.ndc) AS drug_key
+        d.patient_identifier, COALESCE(d.hcpcs_code, d.ndc) AS drug_key
     FROM adm AS d
     WHERE d.dob IS NOT NULL
 ),
@@ -296,6 +301,7 @@ hit AS (
 cand AS (
     SELECT o.source_file_id, o.line_number,
         a.source_file_id AS adm_file, a.line_number AS adm_line, a.administration_date,
+        a.patient_identifier, a.drug_key,
         DATEDIFF(DAY, o.from_date, a.administration_date) AS day_difference,
         ROW_NUMBER() OVER (
             PARTITION BY o.source_file_id, o.line_number
@@ -326,7 +332,8 @@ SELECT l.source_file_id AS list_file_id, l.line_number AS list_line_number,
         ELSE 'patient and drug found, no administration near the date'
     END AS match_status,
     c.adm_file AS administration_file_id, c.adm_line AS administration_line_number,
-    c.administration_date, c.day_difference
+    c.administration_date, c.day_difference,
+    c.patient_identifier AS weinfuse_patient_identifier, c.drug_key AS administration_drug_key
 FROM lst AS l
 LEFT JOIN hit AS h
     ON h.source_file_id = l.source_file_id AND h.line_number = l.line_number
@@ -336,14 +343,15 @@ LEFT JOIN cand AS c
 
 _ADMINISTRATION = f"""
 WITH fpcc AS (
-    SELECT g.administration_file_id, g.administration_line_number, COUNT(*) AS list_rows,
+    SELECT g.weinfuse_patient_identifier AS patient_identifier, g.administration_date,
+        g.administration_drug_key AS drug_key, COUNT(*) AS list_rows,
         CASE MIN(CASE g.match_status WHEN 'administered on the same day' THEN 1
                  WHEN 'administered within 7 days' THEN 2 ELSE 3 END)
             WHEN 1 THEN 'same day' WHEN 2 THEN 'within 7 days'
             ELSE 'after the order, no infusion date' END AS match
-    FROM {_FPCC_MATCH} AS g
+    FROM pres.fpcc_order_match AS g
     WHERE g.administration_line_number IS NOT NULL
-    GROUP BY g.administration_file_id, g.administration_line_number
+    GROUP BY g.weinfuse_patient_identifier, g.administration_date, g.administration_drug_key
 ),
 ath AS (
     SELECT DISTINCT {_name_key("e.patient_lastname + e.patient_firstname")} AS name_key,
@@ -367,10 +375,11 @@ SELECT 'dispense.weinfuse.administered' AS source_key,
 FROM pres.dispense_weinfuse_administered AS a
 LEFT JOIN pres.dispense_weinfuse_patients AS w
     ON w.patient_identifier = a.patient_identifier
-LEFT JOIN fpcc
-    ON fpcc.administration_file_id = a.source_file_id
-    AND fpcc.administration_line_number = a.line_number
-LEFT JOIN ath
+LEFT HASH JOIN fpcc
+    ON fpcc.patient_identifier = a.patient_identifier
+    AND fpcc.administration_date = a.administration_date
+    AND fpcc.drug_key = COALESCE(a.billing_code_hcpcs, CAST(a.outer_ndc AS CHAR(11)))
+LEFT HASH JOIN ath
     ON ath.dob = COALESCE(a.date_of_birth, w.date_of_birth)
     AND ath.name_key = {_name_key("a.patient_last_name + a.patient_first_name")}
 LEFT JOIN {_LOCATION_MAP} AS m

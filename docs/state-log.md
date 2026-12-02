@@ -560,8 +560,15 @@ the end, one bullet per day or event, as before.
   order date, 147 with no administration near the date, 9 where the
   patient never had the drug, 338 where the patient is not found, 26
   not counted. The last three groups but one are the list to raise
-  with Dr. Raj. In the audit period 711 Nevada administrations are
-  FPCC's (60,797 billing units). The first form of the match took five
-  minutes because NDC-or-code and NOT EXISTS could not be hashed; on
-  plain keys it takes under ten seconds. `340B` here is "the patient
-  qualifies"; entity and eligibility dates remain the audit's
+  with Dr. Raj. An infusion is often several WeInfuse rows, one per
+  vial size, so every row of the matched patient, drug and day is
+  marked: in the audit period 2,038 Nevada administration rows are
+  FPCC's (130,193 billing units). Benlysta, the drug that exposed
+  this: 4,968 units are FPCC's, and the 44,112 left are 107% of the
+  41,204 bought, in line with the other drugs. Two forms of the views
+  were too slow to keep (five and over ten minutes): NDC-or-code and
+  NOT EXISTS could not be hashed, and the optimiser looped over the
+  match view once per administration. On plain keys with HASH join
+  hints the administration view answers in about three seconds.
+  `340B` here is "the patient qualifies"; entity and eligibility dates
+  remain the audit's
