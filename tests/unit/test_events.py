@@ -13,7 +13,7 @@ class TestEventStatements:
 
     def test_one_guarded_statement_per_view(self):
         statements = event_statements()
-        assert len(statements) == len(EVENT_VIEWS) == 3
+        assert len(statements) == len(EVENT_VIEWS) == 4
         for (name, (needs, _body)), sql in zip(EVENT_VIEWS.items(), statements, strict=True):
             assert sql.startswith("IF OBJECT_ID(")
             assert f"CREATE OR ALTER VIEW {name} AS" in sql
@@ -46,8 +46,30 @@ class TestEventStatements:
         assert "w.patient_identifier = a.patient_identifier" in body
         assert "pres.dispense_weinfuse_patients" in needs
 
+    def test_fpcc_is_decided_before_the_athena_list(self):
+        """Most FPCC patients are on the Athena list too; their drug was
+        bought by FPCC, so that check has to come first."""
+        names = list(EVENT_VIEWS)
+        assert names.index("pres.fpcc_order_match") < names.index("pres.event_administration")
+        needs, body = EVENT_VIEWS["pres.event_administration"]
+        assert "pres.fpcc_order_match" in needs
+        case = body[body.index("CASE WHEN fpcc.list_rows") : body.index("AS drug_source")]
+        assert case.index("'FPCC'") < case.index("'340B'") < case.index("'not 340B'")
+
+    def test_an_order_never_administered_matches_nothing(self):
+        body = EVENT_VIEWS["pres.fpcc_order_match"][1]
+        assert "WHERE o.include = 1" in body
+        assert "f.client = 'Sonani Partners'" in body
+        assert "n.clinic = 'NV'" in body
+        # the match view names no patient
+        final = body[body.rindex("SELECT l.source_file_id AS list_file_id") :]
+        columns = final[: final.index("CASE")] + final[final.index("END AS match_status") :]
+        assert "name" not in columns.replace("label_name", "") and "dob" not in columns
+
     def test_every_view_ends_with_the_mapped_entity_and_the_trace(self):
-        for _name, (_needs, body) in EVENT_VIEWS.items():
+        for name, (_needs, body) in EVENT_VIEWS.items():
+            if not name.startswith("pres.event_"):
+                continue
             final = body[body.rindex("SELECT") :]
             assert "m.covered_entity" in final
             assert "source_file_id" in final and "line_number" in final

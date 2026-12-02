@@ -37,6 +37,28 @@ What the views decide, and nothing more:
     every administration since 2025 a date of birth, and the two sources
     disagree on none.
 
+    ``drug_source`` says whose drug an administration used, decided in the
+    order the developer set (2026-12-02): ``FPCC`` when the finance team's
+    FPCC list carries an order for that patient and drug that this
+    administration answers; otherwise ``340B`` when the patient is on the
+    Athena qualification list; otherwise ``not 340B``. FPCC comes first
+    because most FPCC patients are on the Athena list as well, and their
+    drug was bought by FPCC, not by us. ``340B`` here means the patient
+    qualifies; which entity, and whether the date is inside its eligibility
+    period, are the audit's questions.
+
+``pres.fpcc_order_match``
+    One row per order on the FPCC list (``finance.fee_analysis.bb_data``,
+    client ``Sonani Partners``) with the Nevada administration it was
+    matched to, or why it was matched to none. A match is the same patient
+    (name letters and date of birth) and the same drug (NDC, or billing
+    code through the crosswalk), and the nearest administration within
+    seven days of the list's infusion date; an order with no infusion date
+    takes the next administration within sixty days of the order date. An
+    order the finance team marked ``include`` = 0 was never administered
+    and matches nothing. It carries no patient columns; join back to the
+    list by file and line.
+
 A row whose account or place the mapping does not know, or knows without an
 entity, has ``covered_entity`` NULL. It is counted for no entity and is found
 with ``WHERE covered_entity IS NULL``.
@@ -192,7 +214,142 @@ LEFT JOIN {_LOCATION_MAP} AS m
     AND (m.value_2 = c.place_2 OR (m.value_2 IS NULL AND c.place_2 IS NULL))
 """
 
+_FPCC_LIST = "pres.finance_fee_analysis_bb_data"
+_FPCC_MATCH = "pres.fpcc_order_match"
+
+
+def _name_key(expr: str) -> str:
+    """A name reduced to its letters, upper case, so ``O'Neil-Smith, Ann``
+    and ``ONEIL SMITH ANN`` compare equal."""
+    for ch in (",", " ", "-", "'", "."):
+        expr = f"REPLACE({expr}, '{ch * 2 if ch == chr(39) else ch}', '')"
+    return f"UPPER({expr})"
+
+
+# Administrations as the two patient matches need them: Nevada only for the
+# FPCC list (every FPCC patient is a Nevada patient, developer 2026-12-02).
+_ADM_PATIENT = f"""
+    SELECT a.source_file_id, a.line_number, a.administration_date,
+        {_name_key("a.patient_last_name + a.patient_first_name")} AS name_key,
+        COALESCE(a.date_of_birth, w.date_of_birth) AS dob,
+        CAST(a.outer_ndc AS CHAR(11)) AS ndc, a.billing_code_hcpcs AS hcpcs_code
+    FROM pres.dispense_weinfuse_administered AS a
+    LEFT JOIN pres.dispense_weinfuse_patients AS w
+        ON w.patient_identifier = a.patient_identifier
+    JOIN {_LOCATION_MAP} AS n
+        ON n.source = 'dispense.weinfuse.administered'
+        AND n.source_columns = 'location_id + location'
+        AND n.value_1 = a.location_id
+        AND n.value_2 = a.location
+        AND n.clinic = 'NV'"""
+
+# Every join below is an equality on plain columns (date of birth, name key,
+# drug key) so the database can hash it; an OR between NDC and billing code,
+# or a correlated NOT EXISTS, took the view from seconds to minutes. The
+# drug key is the billing code, or the NDC when there is none. The list's
+# hand-kept name columns are tried in both orders.
+_FPCC_ORDER_MATCH = f"""
+WITH adm AS ({_ADM_PATIENT}
+),
+admk AS (
+    SELECT d.source_file_id, d.line_number, d.administration_date, d.name_key, d.dob,
+        COALESCE(d.hcpcs_code, d.ndc) AS drug_key
+    FROM adm AS d
+    WHERE d.dob IS NOT NULL
+),
+patdrug AS (
+    SELECT DISTINCT q.dob, q.name_key, q.drug_key FROM admk AS q
+),
+x AS (
+    SELECT k.ndc, MIN(k.hcpcs_code) AS hcpcs_code
+    FROM pres.reference_cms_asp_crosswalk AS k GROUP BY k.ndc
+),
+xa AS (
+    SELECT d.ndc, MIN(d.hcpcs_code) AS hcpcs_code
+    FROM adm AS d WHERE d.hcpcs_code IS NOT NULL GROUP BY d.ndc
+),
+lst AS (
+    SELECT f.source_file_id, f.line_number, f.include, f.source_month, f.dob,
+        {_name_key("f.last_name + f.first_name")} AS key_1,
+        {_name_key("f.first_name + f.last_name")} AS key_2,
+        f.infusion_date, f.order_date, COALESCE(f.infusion_date, f.order_date) AS from_date,
+        f.ndc_11 AS ndc, COALESCE(x.hcpcs_code, xa.hcpcs_code) AS hcpcs_code,
+        COALESCE(x.hcpcs_code, xa.hcpcs_code, f.ndc_11) AS drug_key, f.label_name, f.qty
+    FROM {_FPCC_LIST} AS f
+    LEFT JOIN x ON x.ndc = f.ndc_11
+    LEFT JOIN xa ON xa.ndc = f.ndc_11
+    WHERE f.client = 'Sonani Partners'
+),
+lk AS (
+    SELECT l.source_file_id, l.line_number, l.dob, l.drug_key, l.include,
+        l.infusion_date, l.order_date, l.from_date, v.name_key
+    FROM lst AS l
+    CROSS APPLY (VALUES (l.key_1), (l.key_2)) AS v(name_key)
+),
+hit AS (
+    SELECT o.source_file_id, o.line_number,
+        MAX(CASE WHEN q.drug_key = o.drug_key THEN 1 ELSE 0 END) AS drug_found
+    FROM lk AS o
+    JOIN patdrug AS q ON q.dob = o.dob AND q.name_key = o.name_key
+    GROUP BY o.source_file_id, o.line_number
+),
+cand AS (
+    SELECT o.source_file_id, o.line_number,
+        a.source_file_id AS adm_file, a.line_number AS adm_line, a.administration_date,
+        DATEDIFF(DAY, o.from_date, a.administration_date) AS day_difference,
+        ROW_NUMBER() OVER (
+            PARTITION BY o.source_file_id, o.line_number
+            ORDER BY ABS(DATEDIFF(DAY, o.from_date, a.administration_date)),
+                a.administration_date, a.source_file_id, a.line_number) AS pick
+    FROM lk AS o
+    JOIN admk AS a
+        ON a.dob = o.dob AND a.name_key = o.name_key AND a.drug_key = o.drug_key
+    WHERE o.include = 1
+        AND ((o.infusion_date IS NOT NULL
+                AND ABS(DATEDIFF(DAY, o.infusion_date, a.administration_date)) <= 7)
+            OR (o.infusion_date IS NULL AND o.order_date IS NOT NULL
+                AND DATEDIFF(DAY, o.order_date, a.administration_date) BETWEEN 0 AND 60))
+)
+SELECT l.source_file_id AS list_file_id, l.line_number AS list_line_number,
+    l.source_month, l.include, l.infusion_date, l.order_date, l.ndc, l.hcpcs_code,
+    l.label_name, l.qty,
+    CASE
+        WHEN l.include = 0 THEN 'not counted: include = 0'
+        WHEN c.adm_line IS NOT NULL AND l.infusion_date IS NOT NULL AND c.day_difference = 0
+            THEN 'administered on the same day'
+        WHEN c.adm_line IS NOT NULL AND l.infusion_date IS NOT NULL
+            THEN 'administered within 7 days'
+        WHEN c.adm_line IS NOT NULL
+            THEN 'no infusion date: next administration after the order'
+        WHEN h.line_number IS NULL THEN 'patient not found in WeInfuse (Nevada)'
+        WHEN h.drug_found = 0 THEN 'patient found, never this drug'
+        ELSE 'patient and drug found, no administration near the date'
+    END AS match_status,
+    c.adm_file AS administration_file_id, c.adm_line AS administration_line_number,
+    c.administration_date, c.day_difference
+FROM lst AS l
+LEFT JOIN hit AS h
+    ON h.source_file_id = l.source_file_id AND h.line_number = l.line_number
+LEFT JOIN cand AS c
+    ON c.source_file_id = l.source_file_id AND c.line_number = l.line_number AND c.pick = 1
+"""
+
 _ADMINISTRATION = f"""
+WITH fpcc AS (
+    SELECT g.administration_file_id, g.administration_line_number, COUNT(*) AS list_rows,
+        CASE MIN(CASE g.match_status WHEN 'administered on the same day' THEN 1
+                 WHEN 'administered within 7 days' THEN 2 ELSE 3 END)
+            WHEN 1 THEN 'same day' WHEN 2 THEN 'within 7 days'
+            ELSE 'after the order, no infusion date' END AS match
+    FROM {_FPCC_MATCH} AS g
+    WHERE g.administration_line_number IS NOT NULL
+    GROUP BY g.administration_file_id, g.administration_line_number
+),
+ath AS (
+    SELECT DISTINCT {_name_key("e.patient_lastname + e.patient_firstname")} AS name_key,
+        e.patientdob AS dob
+    FROM pres.ehr_athena_eligibility AS e
+)
 SELECT 'dispense.weinfuse.administered' AS source_key,
     a.location_id, a.location, a.administration_date, a.order_id, a.appointment_id,
     a.appointment_status, a.inventory_type, a.patient_identifier,
@@ -201,11 +358,21 @@ SELECT 'dispense.weinfuse.administered' AS source_key,
     CAST(a.outer_ndc AS CHAR(11)) AS ndc, CAST(a.inner_ndc AS CHAR(11)) AS inner_ndc,
     a.label_name AS drug_name, a.billing_code_hcpcs AS hcpcs_code, a.billing_units,
     a.primary_insurance_plan AS primary_payer, a.secondary_insurance_plan AS secondary_payer,
+    CASE WHEN fpcc.list_rows IS NOT NULL THEN 'FPCC'
+         WHEN ath.name_key IS NOT NULL THEN '340B'
+         ELSE 'not 340B' END AS drug_source,
+    fpcc.match AS fpcc_match, fpcc.list_rows AS fpcc_list_rows,
     m.clinic, m.covered_entity,
     a.source_file_id, a.line_number
 FROM pres.dispense_weinfuse_administered AS a
 LEFT JOIN pres.dispense_weinfuse_patients AS w
     ON w.patient_identifier = a.patient_identifier
+LEFT JOIN fpcc
+    ON fpcc.administration_file_id = a.source_file_id
+    AND fpcc.administration_line_number = a.line_number
+LEFT JOIN ath
+    ON ath.dob = COALESCE(a.date_of_birth, w.date_of_birth)
+    AND ath.name_key = {_name_key("a.patient_last_name + a.patient_first_name")}
 LEFT JOIN {_LOCATION_MAP} AS m
     ON m.source = 'dispense.weinfuse.administered'
     AND m.source_columns = 'location_id + location'
@@ -236,10 +403,23 @@ EVENT_VIEWS: dict[str, tuple[tuple[str, ...], str]] = {
         ),
         _CLAIM,
     ),
+    # Before the administrations, which read it.
+    _FPCC_MATCH: (
+        (
+            _FPCC_LIST,
+            "pres.dispense_weinfuse_administered",
+            "pres.dispense_weinfuse_patients",
+            "pres.reference_cms_asp_crosswalk",
+            _LOCATION_MAP,
+        ),
+        _FPCC_ORDER_MATCH,
+    ),
     "pres.event_administration": (
         (
             "pres.dispense_weinfuse_administered",
             "pres.dispense_weinfuse_patients",
+            "pres.ehr_athena_eligibility",
+            _FPCC_MATCH,
             _LOCATION_MAP,
         ),
         _ADMINISTRATION,

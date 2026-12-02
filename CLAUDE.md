@@ -24,7 +24,7 @@ The chronology since 2026-10-16 is `docs/state-log.md`; the reasoning
 and numbers behind each step are `docs/decision-record.md`. In short:
 
 - 29 source specs, every one loaded into `sbh_data_bank` on Azure and
-  verified against the raw files and across the layers; 561 tests, no
+  verified against the raw files and across the layers; 563 tests, no
   database required. Reconciliation is deliberately deferred
 - Two scheduled Container Apps jobs (acquire every half hour, freshness
   daily) run the image of the latest commit, the only tag in the registry. Monthly
@@ -208,7 +208,7 @@ gives 1,914 duplicate rows (8.2%) and overstates purchases by $1,387,175.46.
 ## Running things
 
 ```bash
-python -m pytest                    # 561 tests, no database
+python -m pytest                    # 563 tests, no database
 python -m ruff check . && python -m ruff format .
 
 python scripts/bind_real_files.py   # bind every spec against the real extracts

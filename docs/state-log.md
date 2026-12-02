@@ -544,3 +544,24 @@ the end, one bullet per day or event, as before.
   never had that drug, 354 patients are not found. The audit order the
   developer set: an administration on this list is FPCC's first; only
   otherwise is the Athena qualification list consulted. Not built yet
+- 2026-12-02: **an administration says whose drug it used.**
+  `pres.fpcc_order_match` has one row per order on the FPCC list with
+  the Nevada administration it answers, or why it answers none; it
+  names no patient. `pres.event_administration` gains `drug_source`,
+  decided in the order the developer set: `FPCC` when the list carries
+  an order this administration answers, else `340B` when the patient is
+  on the Athena qualification list, else `not 340B`; `fpcc_match` says
+  how it matched. The rules the developer agreed: same patient (name
+  letters and date of birth) and drug (billing code, or NDC); the
+  nearest administration within seven days of the list's infusion
+  date; an order with no infusion date takes the next administration
+  within sixty days of the order; `include` = 0 matches nothing. Of
+  the 1,347 list rows: 585 same day, 79 within seven days, 163 by
+  order date, 147 with no administration near the date, 9 where the
+  patient never had the drug, 338 where the patient is not found, 26
+  not counted. The last three groups but one are the list to raise
+  with Dr. Raj. In the audit period 711 Nevada administrations are
+  FPCC's (60,797 billing units). The first form of the match took five
+  minutes because NDC-or-code and NOT EXISTS could not be hashed; on
+  plain keys it takes under ten seconds. `340B` here is "the patient
+  qualifies"; entity and eligibility dates remain the audit's
