@@ -57,6 +57,8 @@ expected_cadence_days: 7
 # below, so a renamed file still loads and a misnamed one does not load wrongly.
 filename_patterns:
   - 'weinfuse.*patients'
+  # The report builder's own name for a custom pull: "Patient Report <timestamp>.csv"
+  - '^patient report'
 
 # Natural key: the column that identifies one business row (a patient, since
 # this is a dimension). Evidence: Patient Identifier was probed unique across
@@ -225,6 +227,110 @@ variants:
       - target: emergency_contact_relationship
         sources: ['Emergency Contact Relationship']
         type: text
+  # Variant 3: a custom report built in the reporting module's report builder
+  # (first pulled 2026-12-02, to give the administrations before March 2026,
+  # which carry no date of birth, one through the patient identifier). The
+  # same facts as variant 1 under the builder's own headers, which prefix
+  # every column with its table ("Patients Identifier", "Patient Addresses
+  # City"), plus the sex abbreviation. Detected by those prefixed headers.
+  - name: report_builder_2026
+    description: >
+      24-column CSV from the report builder, headers prefixed with the
+      table name. Carries patient identifier, full name and date of birth.
+    detect:
+      require_all: ['Patients Identifier', 'Patients Full Name', 'Patients Date of Birth Date']
+    columns:
+      - target: group_name
+        sources: ['Group Name']
+        type: text
+      - target: location_name
+        sources: ['Locations Name']
+        type: text
+      - target: vendor_created_date
+        sources: ['Patients Created Date']
+        type: date
+        date_formats: ['%Y-%m-%d']
+      - target: patient_name
+        sources: ['Patients Full Name']
+        type: text
+        pii: direct
+      - target: patient_identifier
+        sources: ['Patients Identifier']
+        type: text
+        required: true
+        pii: join_key
+      - target: date_of_birth
+        sources: ['Patients Date of Birth Date']
+        type: date
+        date_formats: ['%Y-%m-%d']
+        pii: direct
+      - target: sex
+        sources: ['Patients Sex Abbr']
+        type: text
+        pii: quasi
+      - target: status
+        sources: ['Patients Status']
+        type: text
+      - target: substatus
+        sources: ['Patients Substatus']
+        type: text
+      - target: mobile_phone
+        sources: ['Patients Mobile Phone']
+        type: text
+        pii: direct
+      - target: home_phone
+        sources: ['Patients Home Phone']
+        type: text
+        pii: direct
+      - target: email
+        sources: ['Patients Email']
+        type: text
+        pii: direct
+      - target: primary_insurance_plan
+        sources: ['Primary Insurance Insurance Plan Name']
+        type: text
+      - target: secondary_insurance_plan
+        sources: ['Secondary Insurance Insurance Plan Name']
+        type: text
+      - target: tertiary_insurance_plan
+        sources: ['Tertiary Insurance Insurance Plan Name']
+        type: text
+      - target: address_line_1
+        sources: ['Patient Addresses Line1']
+        type: text
+        pii: direct
+      - target: address_line_2
+        sources: ['Patient Addresses Line2']
+        type: text
+        pii: direct
+      - target: city
+        sources: ['Patient Addresses City']
+        type: text
+        pii: quasi
+      - target: state
+        sources: ['Patient Addresses State']
+        type: text
+        pii: quasi
+      - target: zip_code
+        sources: ['Patient Addresses Zip Code']
+        type: text
+        pii: quasi
+      - target: emergency_contact_name
+        sources: ['Emergency Contacts Name']
+        type: text
+        pii: direct
+      - target: emergency_contact_phone
+        sources: ['Emergency Contacts Phone']
+        type: text
+        pii: direct
+      - target: emergency_contact_relationship
+        sources: ['Emergency Contacts Relationship']
+        type: text
+      - target: notes
+        sources: ['Patients Notes']
+        type: text
+        max_length: 4000
+        pii: direct
   # Variant 2: the 48-column CSV from before the module change. Detected by
   # `Patient Identifier` and `Primary Insurance Member ID` (insurance detail
   # only the legacy export has) and by the ABSENCE of `Substatus`.

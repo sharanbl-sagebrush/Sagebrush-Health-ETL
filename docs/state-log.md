@@ -509,4 +509,18 @@ the end, one bullet per day or event, as before.
   The 2022-2024 history export is left out by name
   (`SBH_BLOB_EXTRA_EXCLUDE`): it holds at 49.5% quarantine and would be
   fetched and refused again every day. The SFTP copy of 2026-12-01 was
-  a one-off; the SFTP login is no longer used
+  a one-off; the SFTP login is no longer used. First run in Azure
+  (image `348ab61`, 2026-12-02 17:24 UTC): 90 files fetched and
+  mirrored, 58 + 32 `DUPLICATE_FILE` against the loads of 2026-12-01,
+  nothing inserted; the two folders still hold their 59 and 32 files
+- 2026-12-02: **every WeInfuse administration has a date of birth.**
+  The two exports that cover administrations before March 2026 carry
+  none (50,768 of 65,835 rows), which made every patient match on name
+  and date of birth fail for 2025. `pres.event_administration` now
+  takes it from the patients report through the patient identifier:
+  0 rows without one, and the two sources disagree on no patient. The
+  developer pulled a fresh patients report from the report builder
+  (`Patient Report 2026-12-02T0915.csv`, 1,433 patients, 24 columns
+  under table-prefixed headers); it loads as a third variant of
+  `dispense.weinfuse.patients`, `report_builder_2026` (1 inserted,
+  1,432 corrected). NOT COMMITTED and not in the jobs' image yet

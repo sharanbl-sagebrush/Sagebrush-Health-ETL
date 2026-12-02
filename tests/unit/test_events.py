@@ -38,6 +38,14 @@ class TestEventStatements:
         assert "mckesson_custom" not in body
         assert "pres.wholesaler_mckesson_custom" not in needs
 
+    def test_an_administration_takes_its_date_of_birth_from_the_patients_report(self):
+        """The exports before March 2026 carry no date of birth; the
+        patients report has it under the same patient identifier."""
+        needs, body = EVENT_VIEWS["pres.event_administration"]
+        assert "COALESCE(a.date_of_birth, w.date_of_birth) AS patient_dob" in body
+        assert "w.patient_identifier = a.patient_identifier" in body
+        assert "pres.dispense_weinfuse_patients" in needs
+
     def test_every_view_ends_with_the_mapped_entity_and_the_trace(self):
         for _name, (_needs, body) in EVENT_VIEWS.items():
             final = body[body.rindex("SELECT") :]

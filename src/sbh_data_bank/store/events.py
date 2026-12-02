@@ -30,6 +30,12 @@ What the views decide, and nothing more:
 ``pres.event_administration``
     WeInfuse's administered-drugs report. Its buy-and-bill report is a subset
     of the same lines (46,316 of 46,323 on 2026-12-01) and is left out.
+    The two exports that cover administrations before March 2026 carry no
+    date of birth, so it is taken from the patients report through
+    WeInfuse's patient identifier, which is that report's key (one current
+    row per patient, so the join adds no rows). On 2026-12-02 that gave
+    every administration since 2025 a date of birth, and the two sources
+    disagree on none.
 
 A row whose account or place the mapping does not know, or knows without an
 entity, has ``covered_entity`` NULL. It is counted for no entity and is found
@@ -191,13 +197,15 @@ SELECT 'dispense.weinfuse.administered' AS source_key,
     a.location_id, a.location, a.administration_date, a.order_id, a.appointment_id,
     a.appointment_status, a.inventory_type, a.patient_identifier,
     CONCAT(a.patient_last_name, ', ', a.patient_first_name) AS patient_name,
-    a.date_of_birth AS patient_dob,
+    COALESCE(a.date_of_birth, w.date_of_birth) AS patient_dob,
     CAST(a.outer_ndc AS CHAR(11)) AS ndc, CAST(a.inner_ndc AS CHAR(11)) AS inner_ndc,
     a.label_name AS drug_name, a.billing_code_hcpcs AS hcpcs_code, a.billing_units,
     a.primary_insurance_plan AS primary_payer, a.secondary_insurance_plan AS secondary_payer,
     m.clinic, m.covered_entity,
     a.source_file_id, a.line_number
 FROM pres.dispense_weinfuse_administered AS a
+LEFT JOIN pres.dispense_weinfuse_patients AS w
+    ON w.patient_identifier = a.patient_identifier
 LEFT JOIN {_LOCATION_MAP} AS m
     ON m.source = 'dispense.weinfuse.administered'
     AND m.source_columns = 'location_id + location'
@@ -229,7 +237,11 @@ EVENT_VIEWS: dict[str, tuple[tuple[str, ...], str]] = {
         _CLAIM,
     ),
     "pres.event_administration": (
-        ("pres.dispense_weinfuse_administered", _LOCATION_MAP),
+        (
+            "pres.dispense_weinfuse_administered",
+            "pres.dispense_weinfuse_patients",
+            _LOCATION_MAP,
+        ),
         _ADMINISTRATION,
     ),
 }
