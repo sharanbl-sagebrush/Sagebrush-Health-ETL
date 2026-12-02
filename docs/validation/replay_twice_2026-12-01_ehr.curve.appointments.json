@@ -1,0 +1,35 @@
+[
+  {
+    "source": "ehr.curve.appointments",
+    "failures": [],
+    "deliveries": 10,
+    "outcomes": {
+      "LOADED": 9,
+      "DUPLICATE_FILE": 1
+    },
+    "tables": {
+      "runs": 1,
+      "source_files": 9,
+      "batches": 10,
+      "landed": 373857,
+      "typed": 373857,
+      "curated": 362468,
+      "quarantine": 0,
+      "findings": 431,
+      "column_types": 112,
+      "_next_file_id": 1
+    },
+    "current_rows": 362468,
+    "second_pass": {
+      "DUPLICATE_FILE": 10
+    },
+    "state_digest": "c613024b31efe1d2",
+    "database": {
+      "current_rows": 366280,
+      "only_in_replay": 0,
+      "only_in_database": 3812
+    },
+    "seconds": 1300.0,
+    "status": "PASS"
+  }
+]

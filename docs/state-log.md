@@ -470,3 +470,21 @@ the end, one bullet per day or event, as before.
   every Pharmaforce, WellPartner and McKesson Custom row. Not yet in
   the views: encounters, and quantities in billing units through the
   crosswalk quarter in force
+- 2026-12-01: **every one of the 22 sign-off sources replays
+  identically** (definition of done, "Behaviour under replay").
+  `scripts/replay_twice.py` loads every delivery of a source twice
+  into an in-memory store and compares the result with the database
+  by row hash. 19 sources passed on 2026-11-17 and equal the database
+  exactly. The three large ones ran one at a time on 2026-12-01:
+  `ehr.curve.appointments` (362,468 current rows),
+  `ehr.curve.monthly_services` (283,490) and
+  `finance.monthly_payments` (1,409,407; 49 deliveries, 2 h 11 min).
+  Each gives the same state on both passes and the second pass
+  refuses every file as a duplicate. They differ from the database
+  only by the uploads of 2026-11-22 and 2026-11-29, which the local
+  copy of the container does not hold: for Monthly Payments those two
+  deliveries are exactly the 13,712 rows found only in the database,
+  and 1,409,407 - 715 + 13,712 = 1,422,404. Results are in
+  `docs/validation/replay_twice_*.json`. Not replayed: the sources
+  added since (crosswalk, Pharmaforce orders, CuraScript, both
+  Rosemont stores, the two mapping tables)

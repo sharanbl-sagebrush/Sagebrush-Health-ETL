@@ -1,0 +1,35 @@
+[
+  {
+    "source": "ehr.curve.monthly_services",
+    "failures": [],
+    "deliveries": 10,
+    "outcomes": {
+      "LOADED": 9,
+      "DUPLICATE_FILE": 1
+    },
+    "tables": {
+      "runs": 1,
+      "source_files": 9,
+      "batches": 10,
+      "landed": 402674,
+      "typed": 402674,
+      "curated": 394131,
+      "quarantine": 0,
+      "findings": 0,
+      "column_types": 114,
+      "_next_file_id": 1
+    },
+    "current_rows": 283490,
+    "second_pass": {
+      "DUPLICATE_FILE": 10
+    },
+    "state_digest": "c4753d98067e1273",
+    "database": {
+      "current_rows": 285921,
+      "only_in_replay": 71,
+      "only_in_database": 2502
+    },
+    "seconds": 1318.2,
+    "status": "PASS"
+  }
+]

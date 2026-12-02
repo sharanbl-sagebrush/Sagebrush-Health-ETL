@@ -1,0 +1,35 @@
+[
+  {
+    "source": "finance.monthly_payments",
+    "failures": [],
+    "deliveries": 49,
+    "outcomes": {
+      "LOADED": 45,
+      "DUPLICATE_FILE": 4
+    },
+    "tables": {
+      "runs": 1,
+      "source_files": 45,
+      "batches": 49,
+      "landed": 1566107,
+      "typed": 1566107,
+      "curated": 1432808,
+      "quarantine": 0,
+      "findings": 0,
+      "column_types": 115,
+      "_next_file_id": 1
+    },
+    "current_rows": 1409407,
+    "second_pass": {
+      "DUPLICATE_FILE": 49
+    },
+    "state_digest": "d5d826b5fd5fdecc",
+    "database": {
+      "current_rows": 1422404,
+      "only_in_replay": 715,
+      "only_in_database": 13712
+    },
+    "seconds": 7890.2,
+    "status": "PASS"
+  }
+]
