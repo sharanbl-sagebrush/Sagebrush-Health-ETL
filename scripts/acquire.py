@@ -14,6 +14,13 @@ ever loaded twice. ``--poll N`` repeats the pass every N seconds, which
 is the "pick up a midweek re-upload without waiting for Sunday" the
 design asks for, and ``--fetch-only`` stops after the copy.
 
+When ``SBH_BLOB_EXTRA_CONTAINER`` and ``SBH_BLOB_EXTRA_PREFIXES`` are set,
+the pass also reads those folders of that second container (Rosemont's
+reports in ``etl``). It only lists and downloads there, never writes,
+moves or deletes; each new file is copied into the upload container under
+``mirror/<container>/`` and into the landing root under the same path,
+and loads with everything else.
+
 The landing root is ``SBH_LANDING_ROOT`` or, by default, a folder under
 the user's local application data, outside the repository: the files
 are PHI. The upload convention is a dated folder per download day,
@@ -43,6 +50,7 @@ from sbh_data_bank.acquire import (  # noqa: E402
     BlobSettings,
     Fetched,
     SqlBlobLedger,
+    mirror_name,
     open_container,
     sync,
 )
@@ -90,12 +98,12 @@ def one_pass(
     seen = ledger.seen(settings.tenant, blob_settings.account, blob_settings.container)
     print(f"{len(seen)} blob versions already fetched; listing {blob_settings.describe()}")
 
-    def record(item: Fetched) -> None:
+    def record(item: Fetched, source: BlobSettings = blob_settings) -> None:
         ledger.record(
             BlobRecord(
                 tenant_id=settings.tenant,
-                account=blob_settings.account,
-                container=blob_settings.container,
+                account=source.account,
+                container=source.container,
                 blob_name=item.remote.name,
                 etag=item.remote.etag,
                 content_length=item.remote.size,
@@ -108,6 +116,22 @@ def one_pass(
         print(f"  fetched {item.remote.name} ({item.remote.size:,} bytes)")
 
     fetched = sync(container, landing, seen, on_fetched=record)
+    extra = BlobSettings.extra_from_env()
+    if extra is not None:
+        # Someone else's container: list and download only. The copy goes
+        # into ours first, so a file is recorded as fetched only once the
+        # automation holds its own copy of it.
+        source = open_container(extra)
+        seen_extra = ledger.seen(settings.tenant, extra.account, extra.container)
+        print(f"{len(seen_extra)} blob versions already fetched; listing {extra.describe()}")
+
+        def keep(item: Fetched) -> None:
+            container.upload(mirror_name(extra.container, item.remote.name), item.local_path)
+            record(item, extra)
+
+        fetched += sync(
+            source, landing, seen_extra, on_fetched=keep, under=mirror_name(extra.container, "")
+        )
     print(f"{len(fetched)} new file{'s' if len(fetched) != 1 else ''}")
     if fetch_only or not fetched:
         return fetched, {}

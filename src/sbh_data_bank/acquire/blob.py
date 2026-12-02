@@ -27,6 +27,19 @@ read and list, for a developer machine), otherwise ``DefaultAzureCredential``,
 which is ``az login`` on a developer machine and the managed identity in
 production. Either needs Storage Blob Data Reader on the container; the
 account key is never used.
+
+A second container can be read as well (2026-12-02). Rosemont's reports
+are delivered by the pharmacy to the ``etl`` container of the same
+account, which the finance team works from, so they never pass through
+our upload folder. ``SBH_BLOB_EXTRA_CONTAINER`` names that container and
+``SBH_BLOB_EXTRA_PREFIXES`` the folders in it that are ours to read;
+nothing outside those folders is even listed. The step only lists and
+downloads there, under a role that can do nothing else (Storage Blob
+Data Reader): it never writes, moves or deletes a file in a container it
+does not own. Each file it reads is also copied into our own container
+under ``mirror/<container>/<its path>``, so the automation keeps its own
+copy whatever happens to the original, and the listing of our container
+leaves ``mirror/`` out so a copy is not fetched a second time.
 """
 
 from __future__ import annotations
@@ -39,7 +52,34 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
 
-__all__ = ["BlobSettings", "Container", "Fetched", "RemoteFile", "open_container", "sync"]
+__all__ = [
+    "MIRROR_PREFIX",
+    "BlobSettings",
+    "Container",
+    "Fetched",
+    "RemoteFile",
+    "mirror_name",
+    "open_container",
+    "sync",
+    "wanted",
+]
+
+#: Where copies of files read from another container are kept in ours.
+MIRROR_PREFIX = "mirror/"
+
+
+def mirror_name(container: str, blob_name: str) -> str:
+    """The name, in our own container and under the landing root, of the
+    copy of a blob read from ``container``."""
+    return f"{MIRROR_PREFIX}{container}/{blob_name}"
+
+
+def wanted(name: str, prefixes: tuple[str, ...], exclude: tuple[str, ...]) -> bool:
+    """Whether a listed blob is this step's to fetch: under one of
+    ``prefixes`` when any are given, and under none of ``exclude``."""
+    if any(name.startswith(x) for x in exclude):
+        return False
+    return not prefixes or any(name.startswith(p) for p in prefixes)
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,6 +100,8 @@ class Container(Protocol):
 
     def download(self, name: str, target: Path) -> None: ...
 
+    def upload(self, name: str, source: Path) -> None: ...
+
 
 @dataclass(frozen=True)
 class BlobSettings:
@@ -69,6 +111,10 @@ class BlobSettings:
     account: str
     container: str
     sas: str | None = None
+    #: Folders to read; empty means the whole container.
+    prefixes: tuple[str, ...] = ()
+    #: Folders never read.
+    exclude: tuple[str, ...] = ()
 
     def __repr__(self) -> str:
         return f"BlobSettings(account={self.account!r}, container={self.container!r})"
@@ -79,7 +125,8 @@ class BlobSettings:
 
     def describe(self) -> str:
         how = "SAS token" if self.sas else "Entra ID (DefaultAzureCredential)"
-        return f"{self.container} on {self.account} via {how}"
+        where = f" ({', '.join(self.prefixes)})" if self.prefixes else ""
+        return f"{self.container}{where} on {self.account} via {how}"
 
     @classmethod
     def from_env(cls) -> BlobSettings:
@@ -90,6 +137,35 @@ class BlobSettings:
             account=os.environ["SBH_BLOB_ACCOUNT"],
             container=os.environ["SBH_BLOB_CONTAINER"],
             sas=os.environ.get("SBH_BLOB_SAS") or None,
+            exclude=(MIRROR_PREFIX,),
+        )
+
+    @classmethod
+    def extra_from_env(cls) -> BlobSettings | None:
+        """The second, read-only container, or ``None`` when none is set.
+        ``SBH_BLOB_EXTRA_PREFIXES`` (folders, separated by ``;``) is
+        required with it: a container that belongs to someone else is
+        read by named folder, never whole. ``SBH_BLOB_EXTRA_EXCLUDE``
+        (names or folders, separated by ``;``) leaves out what is known
+        not to load, so it is not fetched and refused again every day.
+        Always Entra ID; the SAS in ``SBH_BLOB_SAS`` is scoped to the
+        upload container."""
+        container = os.environ.get("SBH_BLOB_EXTRA_CONTAINER")
+        if not container:
+            return None
+        raw = os.environ.get("SBH_BLOB_EXTRA_PREFIXES", "")
+        prefixes = tuple(p.strip().lstrip("/") for p in raw.split(";") if p.strip())
+        if not prefixes or not os.environ.get("SBH_BLOB_ACCOUNT"):
+            raise ValueError(
+                "SBH_BLOB_EXTRA_CONTAINER needs SBH_BLOB_ACCOUNT and SBH_BLOB_EXTRA_PREFIXES "
+                "(the folders to read, separated by ';')"
+            )
+        skip = os.environ.get("SBH_BLOB_EXTRA_EXCLUDE", "")
+        return cls(
+            account=os.environ["SBH_BLOB_ACCOUNT"],
+            container=container,
+            prefixes=tuple(p if p.endswith("/") else p + "/" for p in prefixes),
+            exclude=tuple(x.strip().lstrip("/") for x in skip.split(";") if x.strip()),
         )
 
 
@@ -107,10 +183,20 @@ class AzureContainer:
 
             credential = DefaultAzureCredential()
         self._client = ContainerClient(settings.account_url, settings.container, credential)
+        self._prefixes = settings.prefixes
+        self._exclude = settings.exclude
+
+    def _listed(self) -> Iterable[Any]:
+        if not self._prefixes:
+            yield from self._client.list_blobs(include=["metadata"])
+        for prefix in self._prefixes:
+            yield from self._client.list_blobs(name_starts_with=prefix, include=["metadata"])
 
     def list_files(self) -> list[RemoteFile]:
         found = []
-        for blob in self._client.list_blobs(include=["metadata"]):
+        for blob in self._listed():
+            if not wanted(blob.name, self._prefixes, self._exclude):
+                continue
             # A hierarchical-namespace account lists a directory as a
             # zero-length blob flagged hdi_isfolder; it is not a file.
             if (blob.metadata or {}).get("hdi_isfolder") == "true":
@@ -126,6 +212,13 @@ class AzureContainer:
         target.parent.mkdir(parents=True, exist_ok=True)
         with open(target, "wb") as handle:
             self._client.download_blob(name).readinto(handle)
+
+    def upload(self, name: str, source: Path) -> None:
+        """Store ``source`` as ``name``. A name already there is replaced:
+        the only names written are mirror copies, and a mirror copy is by
+        definition whatever its original now holds."""
+        with open(source, "rb") as handle:
+            self._client.upload_blob(name, handle, overwrite=True)
 
 
 def open_container(settings: BlobSettings) -> Container:
@@ -155,18 +248,21 @@ def sync(
     seen: Iterable[tuple[str, str]],
     *,
     on_fetched: Callable[[Fetched], None] | None = None,
+    under: str = "",
 ) -> list[Fetched]:
     """Copy every blob version not in ``seen`` (pairs of name and etag) into
     ``landing`` under the blob's path, oldest first, and return what was
     fetched. ``on_fetched`` is called after each file is in place, which is
     where the ledger records it, so a crash between two files loses
-    nothing already recorded."""
+    nothing already recorded. ``under`` puts the copies in a folder of
+    their own inside the landing root, which keeps a second container's
+    paths apart from the first's."""
     known = set(seen)
     fetched: list[Fetched] = []
     for remote in sorted(container.list_files(), key=lambda r: (r.last_modified, r.name)):
         if (remote.name, remote.etag) in known:
             continue
-        target = landing / Path(*remote.name.split("/"))
+        target = landing / Path(*(under + remote.name).split("/"))
         partial = target.with_name(target.name + ".part")
         container.download(remote.name, partial)
         partial.replace(target)

@@ -26,6 +26,18 @@ expected whenever the check finds an alert**: the script exits 1 by
 design and has mailed the findings; read the log before assuming a
 crash. The acquire job exits 0 whether or not it found files.
 
+**The `etl` container is the finance team's** (2026-12-02). Rosemont
+delivers its reports there, to `ETL_Files/Rosemont/processed` and
+`ETL_Files/RosemontLv/processed`, and finance works from the same files.
+`sbh-acquire` holds Storage Blob Data Reader on it, which can list and
+download and nothing else, and reads only those two folders
+(`SBH_BLOB_EXTRA_CONTAINER`, `SBH_BLOB_EXTRA_PREFIXES`). Each file it
+reads is copied into our own container under `mirror/etl/<its path>`,
+for which the job holds Storage Blob Data Contributor on
+`sbh-data-bank`; the listing of our container skips `mirror/`.
+`SBH_BLOB_EXTRA_EXCLUDE` names a file that is known not to load (the
+2022-2024 history export, whose NDCs lost their leading zeros).
+
 **A one-off rebuild** (decision D18) runs next to the database as an
 execution of the acquire job with its command overridden, after the image
 has been rebuilt from the commit that carries the spec change

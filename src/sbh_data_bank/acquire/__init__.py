@@ -8,16 +8,20 @@ once. Nothing here reads a cell: the acquire step moves bytes and names.
 """
 
 from sbh_data_bank.acquire.blob import (
+    MIRROR_PREFIX,
     BlobSettings,
     Container,
     Fetched,
     RemoteFile,
+    mirror_name,
     open_container,
     sync,
+    wanted,
 )
 from sbh_data_bank.acquire.ledger import BlobLedger, BlobRecord, MemoryBlobLedger, SqlBlobLedger
 
 __all__ = [
+    "MIRROR_PREFIX",
     "BlobLedger",
     "BlobRecord",
     "BlobSettings",
@@ -26,6 +30,8 @@ __all__ = [
     "MemoryBlobLedger",
     "RemoteFile",
     "SqlBlobLedger",
+    "mirror_name",
     "open_container",
     "sync",
+    "wanted",
 ]

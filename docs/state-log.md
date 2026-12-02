@@ -496,3 +496,17 @@ the end, one bullet per day or event, as before.
   given up is the vendor's own 340B id per line, which only Custom
   carries; the entity now comes from the account map alone (the two
   agreed on every Custom row). The Custom report stays loaded
+- 2026-12-02: **the acquire step reads Rosemont's two folders of the
+  `etl` container.** That container is the finance team's (developer:
+  "dont delete or move any file there ... our automation should just
+  read the file and then copy it in our container"). The job's identity
+  holds Storage Blob Data Reader on `etl` and reads only
+  `ETL_Files/Rosemont/processed` and `ETL_Files/RosemontLv/processed`
+  (`SBH_BLOB_EXTRA_CONTAINER`, `SBH_BLOB_EXTRA_PREFIXES`); each file is
+  copied to `mirror/etl/<its path>` in our own container (the job now
+  holds Storage Blob Data Contributor there) and loaded from the landing
+  root like any upload. The listing of our container skips `mirror/`.
+  The 2022-2024 history export is left out by name
+  (`SBH_BLOB_EXTRA_EXCLUDE`): it holds at 49.5% quarantine and would be
+  fetched and refused again every day. The SFTP copy of 2026-12-01 was
+  a one-off; the SFTP login is no longer used

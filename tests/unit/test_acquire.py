@@ -20,7 +20,9 @@ from sbh_data_bank.acquire import (
     MemoryBlobLedger,
     RemoteFile,
     SqlBlobLedger,
+    mirror_name,
     sync,
+    wanted,
 )
 from sbh_data_bank.acquire.ledger import INSERT_SQL, REFETCH_SQL, SEEN_SQL, SETTLED_OUTCOMES
 from sbh_data_bank.observe.freshness import BENIGN_OUTCOMES
@@ -45,6 +47,9 @@ class FakeContainer:
         self.downloads.append(name)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(self.blobs[name])
+
+    def upload(self, name: str, source: Path) -> None:
+        self.blobs[name] = source.read_bytes()
 
 
 def _record(item, landing: Path) -> BlobRecord:
@@ -109,6 +114,73 @@ class TestSync:
         assert ledger.seen("t1", "acct", "box") == {("n", "e")}
         assert ledger.seen("t1", "acct", "other") == set()
         assert ledger.seen("t2", "acct", "box") == set()
+
+
+class TestSecondContainer:
+    """Rosemont's reports sit in a container the finance team owns. The
+    step reads named folders of it, keeps a copy in our own container,
+    and never fetches that copy back."""
+
+    def test_only_the_named_folders_are_wanted_and_never_the_mirror(self):
+        folders = ("ETL_Files/Rosemont/processed/", "ETL_Files/RosemontLv/processed/")
+        assert wanted("ETL_Files/Rosemont/processed/a.xlsx", folders, ())
+        assert wanted("ETL_Files/RosemontLv/processed/b.xlsx", folders, ())
+        assert not wanted("ETL_Files/Walgreens/processed/c.xlsx", folders, ())
+        assert not wanted("ETL_Files/Rosemont/incoming/d.xlsx", folders, ())
+        assert wanted("inbound/12022026/e.csv", (), ("mirror/",))
+        assert not wanted("mirror/etl/ETL_Files/Rosemont/processed/a.xlsx", (), ("mirror/",))
+
+    def test_settings_need_folders_and_the_upload_container_skips_the_mirror(self, monkeypatch):
+        monkeypatch.setenv("SBH_BLOB_ACCOUNT", "sbhsftp01")
+        monkeypatch.setenv("SBH_BLOB_CONTAINER", "sbh-data-bank")
+        monkeypatch.delenv("SBH_BLOB_SAS", raising=False)
+        monkeypatch.delenv("SBH_BLOB_EXTRA_CONTAINER", raising=False)
+        assert BlobSettings.extra_from_env() is None
+        assert BlobSettings.from_env().exclude == ("mirror/",)
+
+        monkeypatch.setenv("SBH_BLOB_EXTRA_CONTAINER", "etl")
+        monkeypatch.delenv("SBH_BLOB_EXTRA_PREFIXES", raising=False)
+        with pytest.raises(ValueError, match="SBH_BLOB_EXTRA_PREFIXES"):
+            BlobSettings.extra_from_env()
+        monkeypatch.setenv(
+            "SBH_BLOB_EXTRA_PREFIXES",
+            "ETL_Files/Rosemont/processed; /ETL_Files/RosemontLv/processed/",
+        )
+        extra = BlobSettings.extra_from_env()
+        assert extra.container == "etl" and extra.sas is None
+        assert extra.prefixes == (
+            "ETL_Files/Rosemont/processed/",
+            "ETL_Files/RosemontLv/processed/",
+        )
+        assert "ETL_Files/Rosemont/processed/" in extra.describe()
+        assert extra.exclude == ()
+        monkeypatch.setenv("SBH_BLOB_EXTRA_EXCLUDE", "ETL_Files/Rosemont/processed/old.xlsx")
+        skipping = BlobSettings.extra_from_env()
+        assert not wanted(
+            "ETL_Files/Rosemont/processed/old.xlsx", skipping.prefixes, skipping.exclude
+        )
+        assert wanted("ETL_Files/Rosemont/processed/new.xlsx", skipping.prefixes, skipping.exclude)
+
+    def test_a_file_is_copied_to_our_container_and_lands_under_the_mirror(self, tmp_path):
+        theirs = FakeContainer({"ETL_Files/Rosemont/processed/r.xlsx": b"rows"})
+        ours = FakeContainer({})
+        ledger = MemoryBlobLedger()
+
+        def keep(item):
+            ours.upload(mirror_name("etl", item.remote.name), item.local_path)
+            ledger.record(_record(item, tmp_path))
+
+        fetched = sync(
+            theirs, tmp_path, ledger.seen("t1", "acct", "box"),
+            on_fetched=keep, under=mirror_name("etl", ""),
+        )  # fmt: skip
+        name = "mirror/etl/ETL_Files/Rosemont/processed/r.xlsx"
+        assert fetched[0].local_path == tmp_path / Path(name)
+        assert ours.blobs == {name: b"rows"}
+        # the source container was listed and read, and holds what it held
+        assert theirs.blobs == {"ETL_Files/Rosemont/processed/r.xlsx": b"rows"}
+        assert theirs.downloads == ["ETL_Files/Rosemont/processed/r.xlsx"]
+        assert sync(theirs, tmp_path, ledger.seen("t1", "acct", "box")) == []
 
 
 class TestSettings:

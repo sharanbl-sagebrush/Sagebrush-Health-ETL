@@ -24,7 +24,7 @@ The chronology since 2026-10-16 is `docs/state-log.md`; the reasoning
 and numbers behind each step are `docs/decision-record.md`. In short:
 
 - 28 source specs, every one loaded into `sbh_data_bank` on Azure and
-  verified against the raw files and across the layers; 557 tests, no
+  verified against the raw files and across the layers; 560 tests, no
   database required. Reconciliation is deliberately deferred
 - Two scheduled Container Apps jobs (acquire every half hour, freshness
   daily) run the image of the latest commit, the only tag in the registry. Monthly
@@ -208,7 +208,7 @@ gives 1,914 duplicate rows (8.2%) and overstates purchases by $1,387,175.46.
 ## Running things
 
 ```bash
-python -m pytest                    # 557 tests, no database
+python -m pytest                    # 560 tests, no database
 python -m ruff check . && python -m ruff format .
 
 python scripts/bind_real_files.py   # bind every spec against the real extracts
@@ -262,6 +262,11 @@ Sunday. So:
   folder, never over the old file. The ETL reads the container through
   the Blob API as an Entra ID identity (Storage Blob Data Reader on the
   container), never over SFTP and never with the account key.
+- Rosemont's reports are the exception to the upload folder: the pharmacy
+  delivers them to the finance team's `etl` container of the same account.
+  The acquire step reads two folders of it (`SBH_BLOB_EXTRA_*`), **never
+  writes, moves or deletes there**, and keeps its own copy of each file in
+  our container under `mirror/etl/` (2026-12-02).
 - `expected_cadence_days` is a staleness threshold ("alert if nothing seen in
   N days"), not a schedule. Specs keep 7 for weekly sources; the freshness
   check (`observe/freshness.py`, built 2026-10-22) adds two days' grace so

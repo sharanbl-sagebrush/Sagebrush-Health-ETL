@@ -34,6 +34,7 @@ ENV_NAME="${SBH_ACA_ENV:-sbh-data-bank-env}"
 STORAGE_RG="Admin"
 STORAGE="sbhsftp01"
 CONTAINER="sbh-data-bank"
+EXTRA_CONTAINER="etl"
 TAG="$(git rev-parse --short HEAD)"
 IMAGE="$ACR.azurecr.io/sbh-data-bank:$TAG"
 ALERT_TO="${SBH_ALERT_TO:-Sharan.Lokeshwar@sagebrushhealth.com}"
@@ -75,6 +76,11 @@ ENVVARS=(
   SBH_SQL_PASSWORD=secretref:sql-password
   SBH_BLOB_ACCOUNT="$STORAGE"
   SBH_BLOB_CONTAINER="$CONTAINER"
+  # Rosemont's reports arrive in the finance team's container. Read only,
+  # those two folders only; the history export is known not to load.
+  SBH_BLOB_EXTRA_CONTAINER="$EXTRA_CONTAINER"
+  SBH_BLOB_EXTRA_PREFIXES="ETL_Files/Rosemont/processed;ETL_Files/RosemontLv/processed"
+  SBH_BLOB_EXTRA_EXCLUDE="ETL_Files/Rosemont/processed/2024-07.db_Rosemont_08082024.xlsx"
   SBH_LANDING_ROOT=/tmp/landing
   SBH_SMTP_HOST=smtp.office365.com
   SBH_SMTP_PORT=587
@@ -102,12 +108,20 @@ job() {  # name, cron, command...
       --cpu 4 --memory 8Gi \
       --secrets "${SECRETS[@]}" --env-vars "${ENVVARS[@]}" --command "$@" -o none
   fi
-  # The job's identity reads the upload container; nothing else.
+  # The job's identity reads the upload container. The acquire job also
+  # writes its mirror copies there, and reads (never writes) the finance
+  # team's container.
   local principal scope
   principal="$(az containerapp job show -n "$name" -g "$RG" --query identity.principalId -o tsv)"
-  scope="/subscriptions/$SUB/resourceGroups/$STORAGE_RG/providers/Microsoft.Storage/storageAccounts/$STORAGE/blobServices/default/containers/$CONTAINER"
+  scope="/subscriptions/$SUB/resourceGroups/$STORAGE_RG/providers/Microsoft.Storage/storageAccounts/$STORAGE/blobServices/default/containers"
   az role assignment create --role "Storage Blob Data Reader" --assignee-object-id "$principal" \
-    --assignee-principal-type ServicePrincipal --scope "$scope" -o none 2>/dev/null || true
+    --assignee-principal-type ServicePrincipal --scope "$scope/$CONTAINER" -o none 2>/dev/null || true
+  if [ "$name" = "sbh-acquire" ]; then
+    az role assignment create --role "Storage Blob Data Contributor" --assignee-object-id "$principal" \
+      --assignee-principal-type ServicePrincipal --scope "$scope/$CONTAINER" -o none 2>/dev/null || true
+    az role assignment create --role "Storage Blob Data Reader" --assignee-object-id "$principal" \
+      --assignee-principal-type ServicePrincipal --scope "$scope/$EXTRA_CONTAINER" -o none 2>/dev/null || true
+  fi
 }
 
 job sbh-acquire   "*/30 * * * *" sh scripts/job.sh acquire
