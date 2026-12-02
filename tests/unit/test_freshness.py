@@ -122,6 +122,23 @@ class TestStaleness:
         # An active source in the same state says nothing.
         assert assess([_spec()], back, [], today=TODAY) == []
 
+    def test_a_quarterly_public_file_is_asked_for_when_its_quarter_begins(self):
+        """Nobody sends the CMS crosswalk: a person downloads it. The check
+        asks for it, as a note, from the first day of a quarter until a
+        delivery for that quarter has loaded. CMS posts a quarter's file a
+        few weeks early, so an upload in the month before counts."""
+        spec = _spec("reference.cms.asp_crosswalk", expected_cadence_days=98)
+        october = {spec.key: SourceStatus(spec.key, latest_loaded_as_of=date(2026, 11, 17))}
+        assert assess([spec], october, [], today=date(2026, 12, 31)) == []
+        (finding,) = assess([spec], october, [], today=date(2027, 1, 1))
+        assert (finding.kind, finding.is_alert) == ("DOWNLOAD_DUE", False)
+        assert "began 2027-01-01" in finding.message and "cms.gov" in finding.message
+        early = {spec.key: SourceStatus(spec.key, latest_loaded_as_of=date(2026, 12, 15))}
+        assert assess([spec], early, [], today=date(2027, 1, 1)) == []
+        # Any other source is never asked for this way.
+        other = {"t.weekly": SourceStatus("t.weekly", latest_loaded_as_of=date(2026, 12, 30))}
+        assert assess([_spec()], other, [], today=date(2027, 1, 1)) == []
+
     def test_a_held_file_is_not_a_delivery(self):
         """Only a LOADED delivery's as-of counts; the held one is listed as
         an open refusal instead, which is the alert that says why."""
@@ -234,6 +251,19 @@ class TestOtherFindings:
         )  # fmt: skip
         (finding,) = assess([spec], {spec.key: pending}, [], today=TODAY)
         assert "found 3 loaded file(s) would type differently" in finding.message
+
+    def test_a_read_option_that_is_off_is_not_part_of_the_digest(self):
+        """Adding an option to the reader, off by default, raised SPEC_CHANGED
+        on 23 sources whose rows had not changed (2026-11-30)."""
+        from sbh_data_bank.commit.engine import LATE_READ_OPTIONS, spec_sha256
+        from sbh_data_bank.registry.spec import ReadSpec
+
+        assert set(ReadSpec.model_fields) >= LATE_READ_OPTIONS
+        spec = _spec()
+        variant = spec.variants[0].model_dump()
+        on = _spec(variants=[{**variant, "read": {"number_repeated_headers": True}}])
+        off = _spec(variants=[{**variant, "read": {"number_repeated_headers": False}}])
+        assert spec_sha256(off) == spec_sha256(spec) != spec_sha256(on)
 
     def test_unclaimed_columns_in_the_newest_file_are_a_note(self):
         spec = _spec()

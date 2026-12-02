@@ -146,6 +146,11 @@ def utc_now() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)
 
 
+#: Read options added after sources were loaded, each off by default. A new
+#: one goes here with the model field, or every loaded source looks edited.
+LATE_READ_OPTIONS = frozenset({"ends_at_blank_row", "number_repeated_headers"})
+
+
 def spec_sha256(spec: SourceSpec) -> str:
     """The typing rules' identity for ``typed.*.spec_sha256``.
 
@@ -158,7 +163,13 @@ def spec_sha256(spec: SourceSpec) -> str:
     recognise-only variant or a field added to the model does not change
     it. The freshness check compares this with the digest on a source's
     newest typed rows and raises ``SPEC_CHANGED`` when they differ, which
-    is only worth raising when the rows would type differently."""
+    is only worth raising when the rows would type differently.
+
+    A read option added to the model later is left out while it is off
+    (:data:`LATE_READ_OPTIONS`): switched off it reads a file exactly as
+    before it existed. Present as ``false`` it changed every source's digest
+    on 2026-11-30 and raised 23 ``SPEC_CHANGED`` alerts over rows that had
+    not changed."""
     rules = {
         "key": spec.key,
         "constants": dict(spec.constants),
@@ -167,7 +178,11 @@ def spec_sha256(spec: SourceSpec) -> str:
             {
                 "name": v.name,
                 "detect": v.detect.model_dump(exclude_none=True),
-                "read": v.read.model_dump(exclude_none=True),
+                "read": {
+                    k: value
+                    for k, value in v.read.model_dump(exclude_none=True).items()
+                    if value or k not in LATE_READ_OPTIONS
+                },
                 "columns": [
                     c.model_dump(exclude_none=True, exclude={"description"}) for c in v.columns
                 ],

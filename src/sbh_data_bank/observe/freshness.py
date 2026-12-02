@@ -45,8 +45,12 @@ Findings, in the order an operator should read them:
                       as-of inside cadence + grace days: it is delivering
                       again, and its spec should say ``active`` so that
                       its silence is watched once more
+``DOWNLOAD_DUE``      a new calendar quarter has begun and a source that is
+                      published once a quarter (:data:`QUARTERLY_DOWNLOADS`)
+                      has no loaded delivery for it: nobody sends that
+                      file, someone has to download it and upload it
 
-The first six are alerts; the last three are notes. A paused source
+The first six are alerts; the last four are notes. A paused source
 (2026-11-17: the six reports that carry only 340B activity, while the
 program is halted) is never stale. :func:`assess` is
 pure, so the rules are tested without a database; ``scripts/freshness.py``
@@ -67,10 +71,13 @@ __all__ = [
     "DEFAULT_GRACE_DAYS",
     "DEFAULT_UNFINISHED_HOURS",
     "DEFAULT_WINDOW_DAYS",
+    "QUARTERLY_DOWNLOADS",
+    "QUARTER_LEAD_DAYS",
     "Finding",
     "RunStatus",
     "SourceStatus",
     "assess",
+    "quarter_start",
     "stale_after",
 ]
 
@@ -92,6 +99,23 @@ DEFAULT_UNFINISHED_HOURS = 6
 #: same bytes came again, or the spec recognised a sheet it deliberately
 #: hands to a sibling variant or another source.
 BENIGN_OUTCOMES = frozenset({"LOADED", "DUPLICATE_FILE", "RECOGNISED_NOT_LOADED"})
+
+#: Sources nobody delivers: a public file published once a calendar quarter
+#: that a person downloads and uploads. The value is what to download, as the
+#: reminder words it. The CMS crosswalk is the only one (developer,
+#: 2026-12-02: the reminder goes out with the daily check's mail).
+QUARTERLY_DOWNLOADS = {
+    "reference.cms.asp_crosswalk": (
+        "the quarter's ASP NDC-HCPCS crosswalk from the CMS ASP pricing files page "
+        "(cms.gov, Medicare Part B drug average sales price) and upload it to the "
+        "sbh-data-bank container in a dated folder"
+    ),
+}
+
+#: CMS posts a quarter's file some weeks before the quarter begins. A delivery
+#: with an as-of this many days before the quarter's first day, or later, is
+#: taken to be that quarter's file.
+QUARTER_LEAD_DAYS = 31
 
 ALERTS = frozenset(
     {"STALE", "NEVER_LOADED", "OPEN_REFUSAL", "RUN_FAILED", "RUN_UNFINISHED", "SPEC_CHANGED"}
@@ -153,6 +177,11 @@ class Finding:
     def __str__(self) -> str:
         who = self.source_key or "-"
         return f"{self.kind:<16} {who:<36} {self.message}"
+
+
+def quarter_start(day: date) -> date:
+    """The first day of the calendar quarter ``day`` falls in."""
+    return date(day.year, 3 * ((day.month - 1) // 3) + 1, 1)
 
 
 def stale_after(spec: SourceSpec, grace_days: int = DEFAULT_GRACE_DAYS) -> int | None:
@@ -235,6 +264,17 @@ def assess(
                 f"paused, yet a delivery as of {status.latest_loaded_as_of} has loaded; "
                 "set lifecycle back to active so its silence is watched again",
             )
+        if spec.key in QUARTERLY_DOWNLOADS and spec.is_expected_to_deliver:
+            quarter = quarter_start(today)
+            latest = status.latest_loaded_as_of
+            if latest is None or latest < quarter - timedelta(days=QUARTER_LEAD_DAYS):
+                have = f"is as of {latest}" if latest else "does not exist"
+                out.add(
+                    "DOWNLOAD_DUE",
+                    spec.key,
+                    f"the quarter that began {quarter} has no file: the newest loaded "
+                    f"delivery {have}. Download {QUARTERLY_DOWNLOADS[spec.key]}",
+                )
         digest = spec_sha256(spec)
         if (
             status.latest_spec_digest is not None

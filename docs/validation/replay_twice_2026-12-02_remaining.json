@@ -1,0 +1,297 @@
+[
+  {
+    "source": "dispense.weinfuse.patients",
+    "failures": [],
+    "deliveries": 8,
+    "outcomes": {
+      "LOADED": 6,
+      "DUPLICATE_FILE": 1,
+      "HELD_FILENAME_WINDOW": 1
+    },
+    "tables": {
+      "runs": 1,
+      "source_files": 7,
+      "batches": 8,
+      "landed": 3847,
+      "typed": 3847,
+      "curated": 2748,
+      "quarantine": 0,
+      "findings": 0,
+      "column_types": 57,
+      "_next_file_id": 1
+    },
+    "current_rows": 2177,
+    "second_pass": {
+      "DUPLICATE_FILE": 7,
+      "HELD_FILENAME_WINDOW": 1
+    },
+    "state_digest": "1084d95e62728d17",
+    "database": {
+      "current_rows": 2237,
+      "only_in_replay": 1373,
+      "only_in_database": 1433
+    },
+    "seconds": 15.6,
+    "status": "PASS"
+  },
+  {
+    "source": "finance.fee_analysis.bb_data",
+    "failures": [],
+    "deliveries": 1,
+    "outcomes": {
+      "LOADED": 1
+    },
+    "tables": {
+      "runs": 1,
+      "source_files": 1,
+      "batches": 1,
+      "landed": 2996,
+      "typed": 2996,
+      "curated": 2996,
+      "quarantine": 0,
+      "findings": 0,
+      "column_types": 36,
+      "_next_file_id": 1
+    },
+    "current_rows": 2996,
+    "second_pass": {
+      "DUPLICATE_FILE": 1
+    },
+    "state_digest": "1c53bd90e03b8c93",
+    "database": {
+      "current_rows": 2996,
+      "only_in_replay": 0,
+      "only_in_database": 0
+    },
+    "seconds": 7.5,
+    "status": "PASS"
+  },
+  {
+    "source": "reference.cms.asp_crosswalk",
+    "failures": [],
+    "deliveries": 8,
+    "outcomes": {
+      "LOADED": 1,
+      "AS_OF_UNAVAILABLE": 7
+    },
+    "tables": {
+      "runs": 1,
+      "source_files": 8,
+      "batches": 8,
+      "landed": 7403,
+      "typed": 7402,
+      "curated": 7402,
+      "quarantine": 1,
+      "findings": 0,
+      "column_types": 10,
+      "_next_file_id": 1
+    },
+    "current_rows": 7402,
+    "second_pass": {
+      "DUPLICATE_FILE": 1,
+      "AS_OF_UNAVAILABLE": 7
+    },
+    "state_digest": "3a3adb626a48a254",
+    "database": {
+      "current_rows": 7402,
+      "only_in_replay": 0,
+      "only_in_database": 0
+    },
+    "seconds": 19.0,
+    "status": "PASS"
+  },
+  {
+    "source": "reference.entity.account_map",
+    "failures": [],
+    "deliveries": 1,
+    "outcomes": {
+      "LOADED": 1
+    },
+    "tables": {
+      "runs": 1,
+      "source_files": 1,
+      "batches": 1,
+      "landed": 217,
+      "typed": 217,
+      "curated": 217,
+      "quarantine": 0,
+      "findings": 0,
+      "column_types": 9,
+      "_next_file_id": 1
+    },
+    "current_rows": 217,
+    "second_pass": {
+      "DUPLICATE_FILE": 1
+    },
+    "state_digest": "53d238f6f0743209",
+    "database": {
+      "current_rows": 217,
+      "only_in_replay": 0,
+      "only_in_database": 0
+    },
+    "seconds": 0.4,
+    "status": "PASS"
+  },
+  {
+    "source": "reference.entity.location_map",
+    "failures": [],
+    "deliveries": 1,
+    "outcomes": {
+      "LOADED": 1
+    },
+    "tables": {
+      "runs": 1,
+      "source_files": 1,
+      "batches": 1,
+      "landed": 474,
+      "typed": 474,
+      "curated": 474,
+      "quarantine": 0,
+      "findings": 0,
+      "column_types": 8,
+      "_next_file_id": 1
+    },
+    "current_rows": 474,
+    "second_pass": {
+      "DUPLICATE_FILE": 1
+    },
+    "state_digest": "5695cbbf500cb563",
+    "database": {
+      "current_rows": 474,
+      "only_in_replay": 0,
+      "only_in_database": 0
+    },
+    "seconds": 0.6,
+    "status": "PASS"
+  },
+  {
+    "source": "tpa.pharmaforce.orders",
+    "failures": [],
+    "deliveries": 2,
+    "outcomes": {
+      "LOADED": 2
+    },
+    "tables": {
+      "runs": 1,
+      "source_files": 2,
+      "batches": 2,
+      "landed": 7072,
+      "typed": 7072,
+      "curated": 7072,
+      "quarantine": 0,
+      "findings": 0,
+      "column_types": 28,
+      "_next_file_id": 1
+    },
+    "current_rows": 7072,
+    "second_pass": {
+      "DUPLICATE_FILE": 2
+    },
+    "state_digest": "944ff7217d70571c",
+    "database": {
+      "current_rows": 7072,
+      "only_in_replay": 0,
+      "only_in_database": 0
+    },
+    "seconds": 6.1,
+    "status": "PASS"
+  },
+  {
+    "source": "tpa.rosemont.claims",
+    "failures": [],
+    "deliveries": 59,
+    "outcomes": {
+      "LOADED": 58,
+      "HELD_QUARANTINE_RATE": 1
+    },
+    "tables": {
+      "runs": 1,
+      "source_files": 59,
+      "batches": 59,
+      "landed": 4331,
+      "typed": 4330,
+      "curated": 4330,
+      "quarantine": 1,
+      "findings": 0,
+      "column_types": 54,
+      "_next_file_id": 1
+    },
+    "current_rows": 4328,
+    "second_pass": {
+      "DUPLICATE_FILE": 58,
+      "HELD_QUARANTINE_RATE": 1
+    },
+    "state_digest": "916270a2c2cc87cb",
+    "database": {
+      "current_rows": 4328,
+      "only_in_replay": 0,
+      "only_in_database": 0
+    },
+    "seconds": 55.6,
+    "status": "PASS"
+  },
+  {
+    "source": "tpa.rosemontlv.claims",
+    "failures": [],
+    "deliveries": 32,
+    "outcomes": {
+      "LOADED": 32
+    },
+    "tables": {
+      "runs": 1,
+      "source_files": 32,
+      "batches": 32,
+      "landed": 4875,
+      "typed": 4875,
+      "curated": 4875,
+      "quarantine": 0,
+      "findings": 0,
+      "column_types": 54,
+      "_next_file_id": 1
+    },
+    "current_rows": 4875,
+    "second_pass": {
+      "DUPLICATE_FILE": 32
+    },
+    "state_digest": "cbaebaeb28bb58f8",
+    "database": {
+      "current_rows": 4875,
+      "only_in_replay": 0,
+      "only_in_database": 0
+    },
+    "seconds": 18.1,
+    "status": "PASS"
+  },
+  {
+    "source": "wholesaler.curascript.invoice",
+    "failures": [],
+    "deliveries": 2,
+    "outcomes": {
+      "LOADED": 2
+    },
+    "tables": {
+      "runs": 1,
+      "source_files": 2,
+      "batches": 2,
+      "landed": 7843,
+      "typed": 7843,
+      "curated": 7843,
+      "quarantine": 0,
+      "findings": 0,
+      "column_types": 47,
+      "_next_file_id": 1
+    },
+    "current_rows": 7843,
+    "second_pass": {
+      "DUPLICATE_FILE": 2
+    },
+    "state_digest": "414b9b5bbb08af4d",
+    "database": {
+      "current_rows": 7843,
+      "only_in_replay": 0,
+      "only_in_database": 0
+    },
+    "seconds": 19.0,
+    "status": "PASS"
+  }
+]

@@ -578,3 +578,32 @@ the end, one bullet per day or event, as before.
   view's patient-found branch. It now reads the infusion date and day
   difference instead; all 65,835 rows return in under six seconds and
   every count above is unchanged
+- 2026-12-02, housekeeping before the reconciliation. Replay-twice for
+  the nine sources that had no record (Fee Analysis, both mapping
+  tables, Pharmaforce orders, both Rosemont stores, CuraScript, the
+  crosswalk, WeInfuse patients): all nine replay identically, and
+  eight match the database row for row
+  (`docs/validation/replay_twice_2026-12-02_remaining.json`). Patients
+  differs by the report builder's Patient Report, loaded by hand from
+  outside the replay root. That load exposed a defect: its name,
+  `Patient Report 2026-12-02T0915.csv`, was read as the month 2026-12
+  and the file took an as-of of 2026-12-31, because `commit_file.py`
+  was run without `--root` and so never saw the dated folder. The
+  filename reader now takes an ISO day as a day. The as-of on record
+  for that one file (source_file 348, 1,433 current rows) is still
+  2026-12-31 and waits for the developer's word to be corrected; left
+  alone, the weekly patients reports would enter as late until then.
+  The freshness check had carried 23 `SPEC_CHANGED` alerts since
+  2026-11-30: two read options added to the model, both off by
+  default, were in every spec's digest. A late read option that is off
+  is now left out (`LATE_READ_OPTIONS`); the seven sources loaded under
+  the interim digest were checked with `retype.py` (0 files would
+  change). The check also asks for the CMS crosswalk when a calendar
+  quarter begins and no delivery for it has loaded (`DOWNLOAD_DUE`, a
+  note in the daily mail; nobody sends that file, and Jay can do no
+  more with Curve's export than download it). The seven old image tags
+  were deleted and the SFTP settings for the `etl` container removed
+  from `.env` (unused since the acquire step reads it by identity).
+  Left standing in the check: McKesson has no delivery since
+  2026-11-15, and Cardinal's invoice review and Pharmaforce orders are
+  `paused` yet delivering

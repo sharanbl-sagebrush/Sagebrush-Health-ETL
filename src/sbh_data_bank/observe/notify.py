@@ -69,6 +69,7 @@ LABELS = {
     "NEW_COLUMNS": "New vendor columns",
     "OPEN_QUARANTINE": "Open quarantine",
     "RESUMED": "Paused source delivered",
+    "DOWNLOAD_DUE": "Quarterly download due",
 }
 
 
