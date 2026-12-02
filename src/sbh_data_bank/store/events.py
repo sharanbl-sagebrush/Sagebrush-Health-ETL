@@ -341,12 +341,16 @@ LEFT JOIN cand AS c
     ON c.source_file_id = l.source_file_id AND c.line_number = l.line_number AND c.pick = 1
 """
 
+# `fpcc` reads only the match view's list and administration columns, never
+# `match_status`: that column needs the view's patient-found branch, and with
+# it a plain `SELECT *` of the administrations took eight minutes while a
+# count took a second (2026-12-02).
 _ADMINISTRATION = f"""
 WITH fpcc AS (
     SELECT g.weinfuse_patient_identifier AS patient_identifier, g.administration_date,
         g.administration_drug_key AS drug_key, COUNT(*) AS list_rows,
-        CASE MIN(CASE g.match_status WHEN 'administered on the same day' THEN 1
-                 WHEN 'administered within 7 days' THEN 2 ELSE 3 END)
+        CASE MIN(CASE WHEN g.infusion_date IS NULL THEN 3
+                 WHEN g.day_difference = 0 THEN 1 ELSE 2 END)
             WHEN 1 THEN 'same day' WHEN 2 THEN 'within 7 days'
             ELSE 'after the order, no infusion date' END AS match
     FROM pres.fpcc_order_match AS g

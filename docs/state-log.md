@@ -571,4 +571,10 @@ the end, one bullet per day or event, as before.
   match view once per administration. On plain keys with HASH join
   hints the administration view answers in about three seconds.
   `340B` here is "the patient qualifies"; entity and eligibility dates
-  remain the audit's
+  remain the audit's. Later the same day: those three seconds were
+  for counts and sums only. A plain `SELECT *` of the administration
+  view took eight minutes (the developer's first read of it), because
+  the FPCC marking read `match_status`, which pulls in the match
+  view's patient-found branch. It now reads the infusion date and day
+  difference instead; all 65,835 rows return in under six seconds and
+  every count above is unchanged

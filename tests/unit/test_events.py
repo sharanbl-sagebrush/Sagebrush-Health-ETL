@@ -66,6 +66,11 @@ class TestEventStatements:
         columns = final[: final.index("CASE")] + final[final.index("END AS match_status") :]
         assert "name" not in columns.replace("label_name", "") and "dob" not in columns
 
+    def test_the_administrations_never_read_the_match_status(self):
+        # with it a plain SELECT * took eight minutes (2026-12-02)
+        _needs, body = EVENT_VIEWS["pres.event_administration"]
+        assert "match_status" not in body
+
     def test_every_view_ends_with_the_mapped_entity_and_the_trace(self):
         for name, (_needs, body) in EVENT_VIEWS.items():
             if not name.startswith("pres.event_"):
