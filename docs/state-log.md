@@ -523,4 +523,24 @@ the end, one bullet per day or event, as before.
   (`Patient Report 2026-12-02T0915.csv`, 1,433 patients, 24 columns
   under table-prefixed headers); it loads as a third variant of
   `dispense.weinfuse.patients`, `report_builder_2026` (1 inserted,
-  1,432 corrected). NOT COMMITTED and not in the jobs' image yet
+  1,432 corrected). Committed as `354bb99`
+- 2026-12-02: **the finance team's Fee Analysis sheet `bb_data` is a
+  source** (`finance.fee_analysis.bb_data`, 29 specs). FPCC is a
+  federally qualified health centre and its own covered entity; some
+  Nevada patients are qualified there, and their infusion drug is
+  bought by FPCC, so those purchases are in no wholesaler source of
+  ours. The rows with client `Sonani Partners` (1,347 of 2,996) are
+  that list: patient, date of birth, qualified date, infusion date,
+  NDC, packages, order date, wholesaler, invoice. Keyless snapshot with
+  vanish: the workbook is cumulative and a new file is saved each month
+  (developer). `include` = 0 marks an order whose drug was never
+  administered (28 rows); every row is loaded and the audit leaves
+  those out (developer). Loaded from `12022026/2026-10 Fee
+  Analysis.xlsx`: 2,996 rows, 0 quarantined, layer check PASS; packages
+  (6,841) and the adopted-ASP total (7,058,227.73) equal the workbook.
+  Against WeInfuse, on patient + drug + date: 586 list rows match an
+  administration on the same day, 74 within seven days, 223 have no
+  infusion date, 98 have no administration near the date, 12 patients
+  never had that drug, 354 patients are not found. The audit order the
+  developer set: an administration on this list is FPCC's first; only
+  otherwise is the Athena qualification list consulted. Not built yet

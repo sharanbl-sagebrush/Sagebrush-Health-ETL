@@ -1,0 +1,232 @@
+# Fee Analysis workbook, sheet `bb_data` - the finance team's list of
+# buy-and-bill drug ordered for patients who are qualified at another covered
+# entity.
+#
+# FPCC is a federally qualified health centre and a covered entity of its own.
+# Some patients of the Nevada clinics are qualified there, and the drug they
+# are infused with is bought by FPCC on FPCC's wholesaler accounts, not by
+# Sagebrush. So these purchases are in none of the wholesaler sources, and an
+# administration WeInfuse records for one of these patients was supplied by
+# FPCC, not out of Sagebrush's own 340B stock (developer, 2026-12-02). The
+# rows whose `client` is `Sonani Partners` are that list; the sheet also holds
+# the finance team's other client, which is loaded with it and told apart by
+# the column.
+#
+# One row is one drug order for one patient: who, when qualified, the infusion
+# the order is for, the drug (11-digit NDC and label), packages, the order,
+# and the wholesaler invoice it arrived on. The fee columns are the finance
+# team's own calculation and are stored as delivered.
+#
+# The sheet is kept by hand. The header is on the fourth row, under two rows
+# of notes; `infusion_date` holds a date or a remark (`n/a`, `new start`,
+# `not schd`); an unresolved lookup shows as `#N/A` in the label and price
+# columns. A cell that does not parse lands as null in `typed` and stays as
+# written in `landed`. To the right of the data, after a blank column, the
+# sheet carries two small lookup tables whose headers repeat (`Client`,
+# `data header`, `model header`); they are not declared and land only.
+#
+# `include` is the finance team's flag: 1 for a row that counts, 0 for an
+# order whose drug was never administered to the patient. Every row is loaded;
+# the audit leaves out the zeros (developer, 2026-12-02).
+
+key: finance.fee_analysis.bb_data
+name: Fee Analysis - buy and bill orders (FPCC)
+vendor: Sagebrush Health finance team
+group: Finance
+catalog_names: ["Fee Analysis"]
+lifecycle: active
+# A new workbook each month, by hand; no alert on silence until the cadence
+# has been seen for a few months.
+expected_cadence_days: null
+
+filename_patterns:
+  - 'fee analysis'
+
+# No natural key: the sheet has no order-line id, and the same patient, drug
+# and order date repeat when one order arrives on two invoices.
+natural_key: []
+notes: >
+  No natural key exists in the delivered columns. The sheet is a hand-kept
+  list with no line identifier; patient + NDC + order date repeats when an
+  order is split across invoices or re-entered, and invoice, PO and lot
+  numbers are each blank on a share of the rows. Every landed column plus
+  the occurrence number is the identity. The workbook is cumulative (the
+  finance team appends the new month to the end and saves a new file), so
+  each delivery is a snapshot of the whole list: a row a later workbook no
+  longer carries, or carries with an edited cell, is superseded.
+
+on_new_column: warn
+on_missing_column: fail
+
+# Snapshot: the newest workbook is the list.
+event_date: as_of
+coverage: as_of
+vanish: true
+# When a workbook is not in a dated upload folder, its last-saved stamp.
+as_of_source: xlsx_modified
+
+variants:
+  - name: bb_data
+    description: >
+      The `bb_data` sheet of the monthly Fee Analysis workbook, header on
+      the fourth row.
+    detect:
+      require_all: ['include', 'client', 'infusion_date', 'ndc_11', 'order_date']
+    read:
+      sheet: "bb_data"
+      header_marker: "infusion_date"
+      number_repeated_headers: true
+    columns:
+      - target: include
+        sources: ['include']
+        type: integer
+        on_error: "null"
+        description: 1 counts; 0 is an order whose drug was never administered.
+      - target: client
+        sources: ['client']
+        type: text
+        required: true
+        description: "`Sonani Partners` is the FPCC list."
+      - target: source_month
+        sources: ['source']
+        type: text
+        description: The monthly list the row was taken from, as `JUNE 2025`.
+      - target: first_name
+        sources: ['first_name']
+        type: text
+        pii: direct
+      - target: last_name
+        sources: ['last_name']
+        type: text
+        pii: direct
+      - target: dob
+        sources: ['dob']
+        type: date
+        date_formats: ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%m/%d/%Y']
+        on_error: "null"
+        pii: direct
+      - target: qualified_date
+        sources: ['qualified_date']
+        type: date
+        date_formats: ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%m/%d/%Y']
+        on_error: "null"
+      # A date or a remark; the remark is null here and whole in `landed`.
+      - target: infusion_date
+        sources: ['infusion_date']
+        type: date
+        date_formats: ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%m/%d/%Y']
+        on_error: "null"
+      - target: ndc_11
+        sources: ['ndc_11']
+        type: text
+      - target: label_name
+        sources: ['label_name']
+        type: text
+      - target: qty
+        sources: ['qty']
+        type: decimal
+        on_error: "null"
+        description: Packages ordered.
+      - target: price_340b_per_pkg
+        sources: ['340B/Pkg']
+        type: currency
+        on_error: "null"
+      - target: price_340b_qty
+        sources: ['340B.Qty']
+        type: currency
+        on_error: "null"
+      - target: wac
+        sources: ['wac']
+        type: currency
+        on_error: "null"
+      - target: asp
+        sources: ['asp']
+        type: currency
+        on_error: "null"
+      - target: asp_adopted
+        sources: ['asp_adopted']
+        type: currency
+        on_error: "null"
+      - target: asp_adopted_ex
+        sources: ['asp_adopted_ex']
+        type: currency
+        on_error: "null"
+      - target: mso_fee_ex
+        sources: ['mso_fee_ex']
+        type: currency
+        on_error: "null"
+      - target: admin_fee_ex
+        sources: ['admin_fee_ex']
+        type: currency
+        on_error: "null"
+      - target: admin_fee_ex2
+        sources: ['admin_fee_ex2']
+        type: currency
+        on_error: "null"
+      - target: order_date
+        sources: ['order_date']
+        type: date
+        date_formats: ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%m/%d/%Y']
+        on_error: "null"
+      - target: eom
+        sources: ['eom']
+        type: date
+        date_formats: ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%m/%d/%Y']
+        on_error: "null"
+      - target: quarter_end
+        sources: ['quarter']
+        type: date
+        date_formats: ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%m/%d/%Y']
+        on_error: "null"
+      - target: wholesaler
+        sources: ['wholesaler']
+        type: text
+      - target: po_no
+        sources: ['po_no']
+        type: text
+      - target: invoice_no
+        sources: ['invoice_no']
+        type: text
+      - target: lot_no
+        sources: ['lot_no']
+        type: text
+      - target: order_no
+        sources: ['order_no']
+        type: text
+      - target: delivery_date
+        sources: ['delivery_date']
+        type: date
+        date_formats: ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%m/%d/%Y']
+        on_error: "null"
+      - target: expiry_date
+        sources: ['expiry_date']
+        type: date
+        date_formats: ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%m/%d/%Y']
+        on_error: "null"
+      - target: check_asp_340b
+        sources: ['check.asp/340b']
+        type: integer
+        on_error: "null"
+      - target: accrual_date
+        sources: ['AccrualDate']
+        type: date
+        date_formats: ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%m/%d/%Y']
+        on_error: "null"
+      - target: manual_date
+        sources: ['Manual Date']
+        type: date
+        date_formats: ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%m/%d/%Y']
+        on_error: "null"
+      - target: manual_asp
+        sources: ['Manual ASP']
+        type: currency
+        on_error: "null"
+      # Free text the finance team typed; it can name a patient.
+      - target: comments
+        sources: ['comments']
+        type: text
+        max_length: 4000
+        pii: direct
+      - target: sb_invoices_number
+        sources: ['SB Invoices Number']
+        type: text

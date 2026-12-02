@@ -23,7 +23,7 @@ Commit messages explain *why*, not just what. `git log` is part of the record.
 The chronology since 2026-10-16 is `docs/state-log.md`; the reasoning
 and numbers behind each step are `docs/decision-record.md`. In short:
 
-- 28 source specs, every one loaded into `sbh_data_bank` on Azure and
+- 29 source specs, every one loaded into `sbh_data_bank` on Azure and
   verified against the raw files and across the layers; 561 tests, no
   database required. Reconciliation is deliberately deferred
 - Two scheduled Container Apps jobs (acquire every half hour, freshness
