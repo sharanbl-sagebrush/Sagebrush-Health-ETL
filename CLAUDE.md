@@ -299,9 +299,11 @@ reconciliation, not ingestion.
 1. **The `Class` → `Class_New` cutover date** in the Master COGS List. 28 of 121
    accounts were reclassified with no date recorded. Entity resolution reports
    `UNRESOLVED` for those until there is one.
-2. **Which McKesson report is the purchase source.** Both parse to identical
-   extended price, gross purchases and net quantity — loading both doubles every
-   McKesson figure. Ordered quantity differs by 23 units.
+2. **Answered 2026-12-01: the McKesson invoice report is the purchase
+   source.** Both reports parse to identical extended price, gross purchases
+   and net quantity, so loading both doubles every McKesson figure; the event
+   view reads the invoice report only and the Custom report stays loaded,
+   unused.
 3. **Answered 2026-10-23: `Monthly Payments` is the posting ledger of
    `Curve_Monthly Services`**, not a copy of it. Services is one row per
    charge line with its totals; Payments is two to twelve rows per charge

@@ -32,10 +32,11 @@ class TestEventStatements:
 
     def test_mckesson_is_taken_once(self):
         """Both McKesson reports carry the same lines; the invoice report
-        supplies only the accounts the Custom report does not list."""
-        body = EVENT_VIEWS["pres.event_purchase"][1]
-        assert "WHERE NOT EXISTS" in body
-        assert "k.account_number = i.account_number" in body
+        alone is the purchase source, so the Custom report is never read."""
+        needs, body = EVENT_VIEWS["pres.event_purchase"]
+        assert "pres.wholesaler_mckesson_invoice" in body
+        assert "mckesson_custom" not in body
+        assert "pres.wholesaler_mckesson_custom" not in needs
 
     def test_every_view_ends_with_the_mapped_entity_and_the_trace(self):
         for _name, (_needs, body) in EVENT_VIEWS.items():

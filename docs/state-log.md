@@ -488,3 +488,11 @@ the end, one bullet per day or event, as before.
   `docs/validation/replay_twice_*.json`. Not replayed: the sources
   added since (crosswalk, Pharmaforce orders, CuraScript, both
   Rosemont stores, the two mapping tables)
+- 2026-12-01: **the McKesson invoice report alone is the purchase
+  source** (developer: one source, so nothing depends on how two
+  reports overlap; closes open question 2). `pres.event_purchase` no
+  longer reads the Custom report. Nothing moves: 7,905 McKesson lines,
+  $26,024,796.60, and the period total stays $43,153,559.29. What is
+  given up is the vendor's own 340B id per line, which only Custom
+  carries; the entity now comes from the account map alone (the two
+  agreed on every Custom row). The Custom report stays loaded

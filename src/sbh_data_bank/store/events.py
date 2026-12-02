@@ -17,9 +17,10 @@ What the views decide, and nothing more:
 
 ``pres.event_purchase``
     ABC, Cardinal, CuraScript and McKesson. McKesson has two reports that
-    carry the same lines; the Custom report is taken (it names the 340B id on
-    every row), and the invoice report supplies only the accounts the Custom
-    report does not list at all. Loading both whole would double McKesson.
+    carry the same lines; the invoice report alone is the purchase source
+    (developer, 2026-12-01: one source, so nothing depends on how two
+    reports overlap). The Custom report stays loaded and is not read here;
+    from March 2026 it omits two accounts the invoice report carries.
     Returns and credits are separate negative lines, as delivered.
 
 ``pres.event_claim``
@@ -70,14 +71,6 @@ WITH p AS (
         CAST(NULL AS NVARCHAR(2000)), s.source_file_id, s.line_number
     FROM pres.wholesaler_curascript_invoice AS s
     UNION ALL
-    SELECT 'wholesaler.mckesson.custom', 'McKesson',
-        k.account_number, k.account_name, k.invoice_credit_date,
-        k.invoice_credit_number, CAST(k.ndc_current AS CHAR(11)),
-        k.item_description, k.net_quantity,
-        k.extended_price, CAST(NULL AS NVARCHAR(2000)),
-        k.associated_340b_id, k.source_file_id, k.line_number
-    FROM pres.wholesaler_mckesson_custom AS k
-    UNION ALL
     SELECT 'wholesaler.mckesson.invoice', 'McKesson',
         i.account_number, i.account_name, i.invoice_credit_date,
         i.invoice_credit_number,
@@ -87,9 +80,6 @@ WITH p AS (
         i.extended_price, i.contract_lead_name,
         CAST(NULL AS NVARCHAR(2000)), i.source_file_id, i.line_number
     FROM pres.wholesaler_mckesson_invoice AS i
-    WHERE NOT EXISTS (
-        SELECT 1 FROM pres.wholesaler_mckesson_custom AS k
-        WHERE k.account_number = i.account_number)
 )
 SELECT p.source_key, p.wholesaler, p.account_number, p.account_name, p.invoice_date,
     p.invoice_number, p.ndc, p.item_description, p.quantity, p.amount,
@@ -222,7 +212,6 @@ EVENT_VIEWS: dict[str, tuple[tuple[str, ...], str]] = {
             "pres.wholesaler_abc_purchases",
             "pres.wholesaler_cardinal_invoice",
             "pres.wholesaler_curascript_invoice",
-            "pres.wholesaler_mckesson_custom",
             "pres.wholesaler_mckesson_invoice",
             _ACCOUNT_MAP,
         ),
