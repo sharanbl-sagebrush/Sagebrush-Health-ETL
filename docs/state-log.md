@@ -590,9 +590,13 @@ the end, one bullet per day or event, as before.
   and the file took an as-of of 2026-12-31, because `commit_file.py`
   was run without `--root` and so never saw the dated folder. The
   filename reader now takes an ISO day as a day. The as-of on record
-  for that one file (source_file 348, 1,433 current rows) is still
-  2026-12-31 and waits for the developer's word to be corrected; left
-  alone, the weekly patients reports would enter as late until then.
+  for that one file (source_file 348, 1,433 current rows) was corrected
+  by hand to 2026-12-02, source `folder`, on the developer's word the
+  same day (one update of `meta.source_file`, one of the curated rows,
+  in one transaction); left alone, the weekly patients reports would
+  have entered as late until the 31st. The report itself turned out to
+  add one patient and no date of birth: every administration's patient
+  already had one from the weekly reports.
   The freshness check had carried 23 `SPEC_CHANGED` alerts since
   2026-11-30: two read options added to the model, both off by
   default, were in every spec's digest. A late read option that is off
