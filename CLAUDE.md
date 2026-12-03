@@ -37,7 +37,8 @@ and numbers behind each step are `docs/decision-record.md`. In short:
   image is enough to load it.
 - Six sources are `lifecycle: paused` since 2026-11-17 (ABC, Cardinal
   invoice, PRxP, PharmaForce, both WellPartner): the 340B program is
-  halted and their reports come back empty. Paused silences the stale
+  halted and their reports come back empty. Both McKesson reports are
+  paused since 2026-12-03: nothing is being ordered there. Paused silences the stale
   alert only; a file that arrives still loads, and the freshness check
   then notes it so the spec can go back to `active`
 - The CMS ASP crosswalk (NDC to HCPCS, billing units per package) is
@@ -301,9 +302,11 @@ for the alerts. Every settings object excludes its secret from `repr`.
 These are in `docs/data-findings.md` with the evidence. They block
 reconciliation, not ingestion.
 
-1. **The `Class` → `Class_New` cutover date** in the Master COGS List. 28 of 121
-   accounts were reclassified with no date recorded. Entity resolution reports
-   `UNRESOLVED` for those until there is one.
+1. **Closed 2026-12-03: the `Class` → `Class_New` cutover date is not
+   needed.** Of the 28 reclassified accounts 13 have no purchases, and the
+   other 15 are placed by the developer's account mapping where finance's
+   new class puts them; the old class was only `Unassigned` or `CORPORATE`.
+   The account mapping is the authority for a purchase's entity.
 2. **Answered 2026-12-01: the McKesson invoice report is the purchase
    source.** Both reports parse to identical extended price, gross purchases
    and net quantity, so loading both doubles every McKesson figure; the event

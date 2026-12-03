@@ -611,3 +611,25 @@ the end, one bullet per day or event, as before.
   Left standing in the check: McKesson has no delivery since
   2026-11-15, and Cardinal's invoice review and Pharmaforce orders are
   `paused` yet delivering
+- 2026-12-03, answers from the developer and Dr. Raj. The Master COGS
+  cutover question is closed (the account mapping decides; see
+  `docs/data-findings.md`). Both McKesson reports are `paused`: nothing
+  is being ordered there. Patient insurance is taken from Curve Monthly
+  Services, the source of truth, with WeInfuse as a cross-check, so the
+  hand-loaded Patient Report's rows stay current although they carry no
+  insurance columns. Dr. Raj: FPCC supplied Nevada from February to
+  September 2025 and again from 2026-10-26; SC and CT were always
+  Sagebrush. The finance list agrees for 1,255 of its 1,347 orders; 92
+  fall outside those dates (4 mistyped dates, about 50 from December
+  2025 to September 2026, the rest October 2026), and 53 of them are
+  matched to an administration. Not yet decided whether the dates
+  override the list. CuraScript's -$558K is the net of 2025 lines on
+  340B agreements (sales $3.13M, credits -$3.69M). Credits are billing
+  corrections more than returns, and each carries negative packages; a
+  re-bill names the invoice it replaces. In 2025, 2,523 credited
+  packages are fully re-billed and 2,239 have no re-bill in the report
+  (mostly `CUST NOT ELIG FOR CONTRACT`). Orencia in the audit period:
+  4,766 packages sold, 4,767 credited (1,933 of them against 2024
+  invoices), 2,576 re-billed, so about 2,190 credited packages have no
+  re-bill. Whether those were re-billed on an account outside this
+  report is a question for the CuraScript account manager

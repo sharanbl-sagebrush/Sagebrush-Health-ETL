@@ -656,6 +656,13 @@ currency since 2026-11-04 and the rebuild carries it to the loaded rows.
    Decision taken: land both columns without interpreting them. Consequence: entity
    resolution reports `UNRESOLVED` for those 28 accounts until a date is supplied.
    Everything else resolves normally.
+   **Closed 2026-12-03 (developer).** Compared with the account mapping
+   (`reference.entity.account_map`): 13 of the 28 have no purchase in any
+   wholesaler source; the other 15 (\$4.26M in 2025-01-01..2026-10-20:
+   nine CVS accounts, three PharmaForce, one PRxP, one clinic) are mapped
+   as finance's new class says. The old class was `Unassigned` or
+   `CORPORATE`, never another site, so no date decides anything. The
+   account mapping is the authority.
 
 2. **Master Sheet versus per-vendor tabs.** Decision taken: Master Sheet is
    authoritative. Five rows exist in a vendor tab but not in Master, and they include
