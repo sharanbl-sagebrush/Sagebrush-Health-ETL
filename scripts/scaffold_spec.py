@@ -306,9 +306,15 @@ def infer_column(header: str, values: list[str]) -> dict:
                 column["type"] = "currency" if money and not quantity else kind
             elif _is_money(values):
                 column["type"] = "currency"
-            elif {v.lower() for v in values[:100]} <= {"true", "false", "y", "n", "yes", "no"}:
-                if values:
-                    column["type"] = "boolean"
+            elif values and {v.lower() for v in values[:100]} <= {
+                "true",
+                "false",
+                "y",
+                "n",
+                "yes",
+                "no",
+            }:
+                column["type"] = "boolean"
 
     pii = _pii_class(normalized)
     if pii != "none":

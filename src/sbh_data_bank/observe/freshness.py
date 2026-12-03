@@ -326,13 +326,16 @@ def assess(
                 f"{run.run_id} ({run.trigger_kind}) started {run.started_at:%Y-%m-%d %H:%M}"
                 f"{detail}",
             )
-        elif run.finished_at is None and run.outcome is None:
-            if now - run.started_at >= timedelta(hours=unfinished_hours):
-                out.add(
-                    "RUN_UNFINISHED",
-                    None,
-                    f"{run.run_id} ({run.trigger_kind}) started "
-                    f"{run.started_at:%Y-%m-%d %H:%M} and was never closed; "
-                    "scripts/close_runs.py records it as INTERRUPTED",
-                )
+        elif (
+            run.finished_at is None
+            and run.outcome is None
+            and now - run.started_at >= timedelta(hours=unfinished_hours)
+        ):
+            out.add(
+                "RUN_UNFINISHED",
+                None,
+                f"{run.run_id} ({run.trigger_kind}) started "
+                f"{run.started_at:%Y-%m-%d %H:%M} and was never closed; "
+                "scripts/close_runs.py records it as INTERRUPTED",
+            )
     return out.findings
