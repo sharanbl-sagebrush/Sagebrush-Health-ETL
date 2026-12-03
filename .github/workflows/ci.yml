@@ -1,0 +1,32 @@
+# Lint and the unit tests on every push and pull request. The tests need no
+# database and no vendor file: everything they read is in the repository.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      # pyodbc loads the ODBC driver manager when it is imported.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends unixodbc
+      - run: pip install -e ".[dev]"
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: pytest
