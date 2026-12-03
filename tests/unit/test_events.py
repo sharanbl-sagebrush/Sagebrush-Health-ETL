@@ -66,6 +66,15 @@ class TestEventStatements:
         columns = final[: final.index("CASE")] + final[final.index("END AS match_status") :]
         assert "name" not in columns.replace("label_name", "") and "dob" not in columns
 
+    def test_an_administration_says_under_which_entity_the_patient_was_qualified(self):
+        """One flag per covered entity's work list, true when a qualifying
+        event covers the administration date; the two are independent."""
+        _needs, body = EVENT_VIEWS["pres.event_administration"]
+        for entity in ("std891132", "std891281"):
+            assert f"pres.eligibility_qualification_{entity}" in body
+            assert f"AS qualified_{entity}" in body
+        assert "a.administration_date BETWEEN q.qe_date AND q.expiration_date" in body
+
     def test_the_administrations_never_read_the_match_status(self):
         # with it a plain SELECT * took eight minutes (2026-12-02)
         _needs, body = EVENT_VIEWS["pres.event_administration"]

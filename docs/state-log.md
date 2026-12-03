@@ -633,3 +633,25 @@ the end, one bullet per day or event, as before.
   invoices), 2,576 re-billed, so about 2,190 credited packages have no
   re-bill. Whether those were re-billed on an account outside this
   report is a question for the CuraScript account manager
+- 2026-12-03, the qualification work lists are sources. The team that
+  qualifies patients keeps one workbook per covered entity, named for
+  its HRSA id; sheet `Pts to Work` is one row per claim, fill or
+  administration worked, with the qualifying event's date and its
+  expiry eighteen months later. Two specs
+  (`eligibility.qualification.std891132`, 11,969 rows;
+  `...std891281`, 6,157 rows), key the sheet's `ID`, none quarantined,
+  verified against the files and across the layers. Loaded by hand
+  from `Original Files/Jay Patient Files`; the other sheets have no
+  header row and are not read. `pres.event_administration` gained
+  `qualified_std891132` and `qualified_std891281`: the patient (name
+  letters and date of birth) has a qualifying window in that entity's
+  list that covers the administration date. Buy and bill in the audit
+  period, 29,199 rows: 23,533 are covered by a window (CT 3,672, NV
+  12,844, SC 7,017) and 5,666 by none. Most patients of all three
+  clinics are qualified in the STD891132 list, alone (12,591 rows) or
+  with STD891281 (9,454); 1,488 rows are covered by STD891281 alone.
+  There is no list for STD06489, so which entity a clinic
+  administration counts under is not settled by the lists and is the
+  developer's to decide. Rosemont: 5,952 of 6,001 fills find their
+  patient in the lists (4,288 in STD891132 only); parked. CI runs lint
+  and the tests on every push since 8278a17

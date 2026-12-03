@@ -1,0 +1,169 @@
+# Qualification work list - STD891281 - the qualification work list for covered entity STD891281
+#
+# Added 2026-12-03. The team that qualifies patients for 340B keeps one
+# workbook per covered entity, named for the entity's HRSA id (developer:
+# "they are named according to the entity's HRSA ID"). Sheet `Pts to Work`
+# is the list itself: one row per claim, fill or administration that was
+# worked, with the patient, the date of service, the medication, where the
+# row came from (`Data Source`: Rosemont, WellPartner, PharmaForce, buy and
+# bill by state), the qualifying event found in Athena, its date, and the
+# date the qualification expires (18 months later). A patient with a row
+# here was qualified under this entity for that window. It is what the audit
+# uses to say a patient was qualified on the day of a dispense; the Athena
+# eligibility list carries no qualifying date for four patients in ten.
+#
+# Only `Pts to Work` is read. The workbook's other sheets (`Tracker`,
+# `Refresh`, a retired `DNU` sheet) are working lists with no header row,
+# whose first cells are patient names; `How-To` is instructions.
+#
+# The sheet is kept by hand and partly by formula. One title row sits above
+# the header. `DOB` and the date of service are dates on most rows and text
+# on some (`MM/DD/YYYY`, or a remark where there is no date); `Athena newest
+# date` is a lookup that shows `#N/A` or `#VALUE!` when it finds nothing. A
+# cell that does not parse is null in `typed` and whole in `landed`. The
+# trailing rows that carry a name formula and nothing else (282 of them)
+# load with their id and no patient.
+#
+# natural_key (record_id): the sheet's `ID` column, unique on every row
+# (probed 2026-12-03). The workbook is cumulative, so each delivery is a
+# snapshot of the whole list.
+
+key: eligibility.qualification.std891281
+name: Qualification work list - STD891281
+vendor: Sagebrush Health qualification team
+group: Reference
+catalog_names: ["STD891281 Qualification Processing"]
+lifecycle: active
+# Sent on request, by hand; no cadence to alert on.
+expected_cadence_days: null
+
+filename_patterns:
+  - 'std891281.*qualification processing'
+
+natural_key: [record_id]
+
+# The entity is the workbook, not a column of it. The constant is stamped
+# on each row as it is read but no table has a column for it; the entity
+# of a row is its source key, and the event view names it from there.
+constants:
+  covered_entity: "STD891281"
+
+on_new_column: warn
+on_missing_column: fail
+
+event_date: as_of
+coverage: as_of
+vanish: true
+as_of_source: xlsx_modified
+
+variants:
+  - name: pts_to_work
+    description: >
+      The `Pts to Work` sheet, header on the second row.
+    detect:
+      require_all: ['First Name', 'Last Name', 'DOB', 'QE Date', 'NV Order group already added (Y/N)']
+    read:
+      sheet: "Pts to Work"
+      header_marker: "QE Date"
+    columns:
+      - target: first_name
+        sources: ['First Name']
+        type: text
+        pii: direct
+      - target: last_name
+        sources: ['Last Name']
+        type: text
+        pii: direct
+      - target: patient_name
+        sources: ['Patient Last, First Name']
+        type: text
+        pii: direct
+      - target: dob
+        sources: ['DOB']
+        type: date
+        date_formats: ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%m/%d/%Y']
+        on_error: "null"
+        pii: direct
+      - target: service_date
+        sources: ['Appointment Date/ Fill Date']
+        type: date
+        date_formats: ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%m/%d/%Y']
+        on_error: "null"
+        description: "The appointment or fill the row was worked for; a remark where there is none."
+      - target: ordering_provider
+        sources: ['Ordering Provider Last, First Name']
+        type: text
+      - target: medication
+        sources: ['Medication']
+        type: text
+      - target: quantity
+        sources: ['Quantity']
+        type: text
+        description: "A number, or the vials as written (`2-80MG, 1-200MG`)."
+      - target: provider_group
+        sources: ['Group from NPI list']
+        type: text
+      - target: data_source
+        sources: ['Data Source']
+        type: text
+        description: "Where the row came from, as `Rosemont-NV`, `WellPartner`, `BNB-SC`."
+      - target: date_claim_added
+        sources: ['Date Claim added']
+        type: date
+        date_formats: ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%m/%d/%Y']
+        on_error: "null"
+      - target: sent_to_rosemont
+        sources: ['Sent to Rosemont']
+        type: text
+      - target: patient_key
+        sources: ['LAS,FIR_DOB']
+        type: text
+        pii: direct
+        description: "The team's lookup key, built from the name and birth date."
+      - target: athena_newest_date
+        sources: ['Athena newest date']
+        type: date
+        date_formats: ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%m/%d/%Y']
+        on_error: "null"
+      - target: order_group_added
+        sources: ['NV Order group already added (Y/N)']
+        type: text
+      - target: action_needed
+        sources: ['Action Needed']
+        type: text
+      - target: date_reviewed
+        sources: ['Date Reviewed']
+        type: date
+        date_formats: ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%m/%d/%Y']
+        on_error: "null"
+      - target: reviewed_by
+        sources: ['Reviewed by']
+        type: text
+      - target: qualifying_event
+        sources: ['QE']
+        type: text
+        description: "What qualified the patient: `RAQ`, `Z Code`, `Encounter`, `Labs`, or `No QE`."
+      - target: qe_date
+        sources: ['QE Date']
+        type: date
+        date_formats: ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%m/%d/%Y']
+        on_error: "null"
+        description: "The date of the qualifying event."
+      - target: expiration_date
+        sources: ['Expiration Date']
+        type: date
+        date_formats: ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%m/%d/%Y']
+        on_error: "null"
+        description: "Eighteen months after the qualifying event."
+      - target: vendor_outcome
+        sources: ['Outcome']
+        type: text
+        pii: direct
+        max_length: 4000
+      - target: athena_order_group
+        sources: ['Athena Order Group']
+        type: text
+      - target: record_id
+        sources: ['ID']
+        type: integer
+        required: true

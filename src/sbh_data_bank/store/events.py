@@ -49,6 +49,15 @@ What the views decide, and nothing more:
     qualifies; which entity, and whether the date is inside its eligibility
     period, are the audit's questions.
 
+    ``qualified_std891132`` and ``qualified_std891281`` answer the second
+    of those from the qualification team's work lists
+    (``eligibility.qualification.*``, one workbook per covered entity, named
+    for its HRSA id): 1 when that entity's list has the patient (name
+    letters and date of birth) with a qualifying event on or before the
+    administration date that had not expired by it. The two are independent;
+    a patient is often qualified under both. They say nothing about whose
+    drug was used, which is ``drug_source``.
+
 ``pres.fpcc_order_match``
     One row per order on the FPCC list (``finance.fee_analysis.bb_data``,
     client ``Sonani Partners``) with the Nevada administration it was
@@ -345,8 +354,37 @@ LEFT JOIN cand AS c
 # `match_status`: that column needs the view's patient-found branch, and with
 # it a plain `SELECT *` of the administrations took eight minutes while a
 # count took a second (2026-12-02).
+_QUALIFICATION = {
+    "STD891132": "pres.eligibility_qualification_std891132",
+    "STD891281": "pres.eligibility_qualification_std891281",
+}
+
+_QUAL_WINDOWS = "\n    UNION\n".join(
+    f"""    SELECT '{entity}' AS entity, {_name_key("q.last_name + q.first_name")} AS name_key,
+        q.dob, q.qe_date, q.expiration_date
+    FROM {view} AS q
+    WHERE q.dob IS NOT NULL AND q.qe_date IS NOT NULL AND q.expiration_date IS NOT NULL"""
+    for entity, view in _QUALIFICATION.items()
+)
+
 _ADMINISTRATION = f"""
-WITH fpcc AS (
+WITH win AS (
+{_QUAL_WINDOWS}
+),
+qual AS (
+    SELECT a.source_file_id, a.line_number,
+        MAX(CASE WHEN q.entity = 'STD891132' THEN 1 ELSE 0 END) AS std891132,
+        MAX(CASE WHEN q.entity = 'STD891281' THEN 1 ELSE 0 END) AS std891281
+    FROM pres.dispense_weinfuse_administered AS a
+    LEFT JOIN pres.dispense_weinfuse_patients AS w
+        ON w.patient_identifier = a.patient_identifier
+    INNER HASH JOIN win AS q
+        ON q.dob = COALESCE(a.date_of_birth, w.date_of_birth)
+        AND q.name_key = {_name_key("a.patient_last_name + a.patient_first_name")}
+    WHERE a.administration_date BETWEEN q.qe_date AND q.expiration_date
+    GROUP BY a.source_file_id, a.line_number
+),
+fpcc AS (
     SELECT g.weinfuse_patient_identifier AS patient_identifier, g.administration_date,
         g.administration_drug_key AS drug_key, COUNT(*) AS list_rows,
         CASE MIN(CASE WHEN g.infusion_date IS NULL THEN 3
@@ -374,6 +412,8 @@ SELECT 'dispense.weinfuse.administered' AS source_key,
          WHEN ath.name_key IS NOT NULL THEN '340B'
          ELSE 'not 340B' END AS drug_source,
     fpcc.match AS fpcc_match, fpcc.list_rows AS fpcc_list_rows,
+    CAST(COALESCE(qual.std891132, 0) AS BIT) AS qualified_std891132,
+    CAST(COALESCE(qual.std891281, 0) AS BIT) AS qualified_std891281,
     m.clinic, m.covered_entity,
     a.source_file_id, a.line_number
 FROM pres.dispense_weinfuse_administered AS a
@@ -386,6 +426,8 @@ LEFT HASH JOIN fpcc
 LEFT HASH JOIN ath
     ON ath.dob = COALESCE(a.date_of_birth, w.date_of_birth)
     AND ath.name_key = {_name_key("a.patient_last_name + a.patient_first_name")}
+LEFT HASH JOIN qual
+    ON qual.source_file_id = a.source_file_id AND qual.line_number = a.line_number
 LEFT JOIN {_LOCATION_MAP} AS m
     ON m.source = 'dispense.weinfuse.administered'
     AND m.source_columns = 'location_id + location'
@@ -432,6 +474,7 @@ EVENT_VIEWS: dict[str, tuple[tuple[str, ...], str]] = {
             "pres.dispense_weinfuse_administered",
             "pres.dispense_weinfuse_patients",
             "pres.ehr_athena_eligibility",
+            *_QUALIFICATION.values(),
             _FPCC_MATCH,
             _LOCATION_MAP,
         ),
