@@ -655,3 +655,45 @@ the end, one bullet per day or event, as before.
   developer's to decide. Rosemont: 5,952 of 6,001 fills find their
   patient in the lists (4,288 in STD891132 only); parked. CI runs lint
   and the tests on every push since 8278a17
+- 2026-12-04: **a purchase carries its quantity in billing units**, the
+  first step of the reconciliation (developer: "Start with billing unit
+  conversion"). A wholesaler sells packages and a clinic bills units.
+  New view `pres.reference_cms_asp_crosswalk_quarter`: the crosswalk as
+  it stood in each quarter, one row per quarter, billing code and NDC,
+  read from `typed` (the current view cannot say which factor was in
+  force on a date; a superseded row records when it was replaced in the
+  database). The quarter is the month the file is named for, since the
+  October 2026 file's as-of is its upload folder, 2026-11-17; eight
+  quarters, January 2025 to October 2026, no duplicate key in any.
+  `pres.event_purchase` gains `hcpcs_code`, `labeler_name`,
+  `billunitspkg`, `billing_units` (packages x factor),
+  `crosswalk_quarter` and `conversion_status`; packages, NDC and amount
+  stay as delivered. Nothing is guessed: a line with no NDC, an NDC the
+  crosswalk does not list, or an NDC that bills under several codes has
+  no units and says why. One fallback, the developer's yes: an NDC
+  missing from the quarter in force takes the nearest quarter that
+  lists it and is marked `converted, nearest quarter` (no purchased
+  clinic NDC changes its factor between any two quarters). Quarters
+  before 2025 are not loaded, so every earlier invoice converts that
+  way. Measured before the views were applied, by running their bodies
+  as queries: the view keeps its 44,785 lines and $101,194,945.09, and
+  the audit period (2025-01-01 to 2026-10-20) its $43,153,559.29.
+  Clinic accounts in the period, 5,469 lines, $20,255,573.40: 5,139
+  converted ($20,030,863.50, 98.9%; 1,151,851.2 units), 97 by nearest
+  quarter ($202,076.01; 27,876 units), 197 with no NDC ($0, ABC), 33
+  with an NDC in no quarter ($29,252.80), 3 under several codes
+  ($381.09). Benlysta is 41,204 units over all accounts, the figure of
+  2026-12-02, and 40,228 on clinic accounts. Every row of the view
+  reads in under two seconds. Administrations need no conversion:
+  WeInfuse records units and a code, and where the crosswalk lists the
+  NDC its code is the same on all 23,961 buy-and-bill rows; 4,486 rows
+  (52,536 units) carry an NDC the quarter does not list, so the
+  comparison is on the billing code, not the NDC. From the audit
+  material the developer supplied (`Original Files/340B Audit`: the
+  NCSD checklist for 318 grantees, and a summary of the 340B University
+  webinar on the FY2027 data request list with Apexus's templates): a
+  manufacturer is answered per 11-digit NDC in packages with account,
+  invoice, date and price, which is why the native columns stay beside
+  the units and the labeler is carried; inventory is asked about per
+  340B id and per inventory type, which the entity and program columns
+  answer. Not built: the comparison of units bought and administered

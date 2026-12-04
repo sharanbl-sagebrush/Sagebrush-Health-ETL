@@ -23,6 +23,35 @@ What the views decide, and nothing more:
     from March 2026 it omits two accounts the invoice report carries.
     Returns and credits are separate negative lines, as delivered.
 
+    A wholesaler sells packages and a clinic bills units, so each line also
+    carries its quantity in billing units (developer, 2026-12-04):
+    ``billing_units`` = ``quantity`` x ``billunitspkg``, the factor the CMS
+    crosswalk gives the line's NDC in the quarter the invoice is dated in.
+    ``hcpcs_code`` is the code the units are counted under, which is what an
+    administration is compared on, ``labeler_name`` the manufacturer as CMS
+    prints it, and ``crosswalk_quarter`` the quarter the factor was read
+    from. The package quantity, the NDC and the amount stay as delivered
+    beside them: a manufacturer is answered per NDC in packages, an
+    administration in units. ``conversion_status`` says what happened and
+    nothing is guessed: ``converted``; ``converted, nearest quarter`` when
+    the NDC is missing from the quarter in force and another quarter lists
+    it (the nearest one, the earlier of two equally near); or the reason
+    there are no units (no invoice date, no NDC, an NDC the crosswalk does
+    not list, an NDC that bills under several codes). A credit converts to
+    negative units.
+
+``pres.reference_cms_asp_crosswalk_quarter``
+    The crosswalk as it stood in each quarter: one row per quarter, billing
+    code and NDC. The source's own view holds only the current rows, and a
+    superseded row records when it was replaced in the database, not from
+    which quarter, so "the factor in force on this date" is read from the
+    ``typed`` layer, which keeps every file whole. The quarter is the month
+    and year the file is named for; the as-of of a quarterly upload is its
+    folder's date, which for October 2026 is 2026-11-17. A name that gives
+    no month falls back to the quarter the as-of is in. When a quarter has
+    two loaded files (CMS republishes one as "updated") the later as-of is
+    the quarter.
+
 ``pres.event_claim``
     Pharmaforce, WellPartner, PRxP and the two Rosemont stores. A reversal is
     a row of its own with ``is_reversal`` set; nothing is netted here.
@@ -83,8 +112,57 @@ __all__ = ["EVENT_VIEWS", "event_statements"]
 _ACCOUNT_MAP = "pres.reference_entity_account_map"
 _LOCATION_MAP = "pres.reference_entity_location_map"
 
+_CROSSWALK_QUARTER = "pres.reference_cms_asp_crosswalk_quarter"
+_CROSSWALK_TYPED = "typed.reference_cms_asp_crosswalk"
+
+
+def _quarter_start(expr: str) -> str:
+    """The first day of the calendar quarter a date is in."""
+    return f"DATEFROMPARTS(YEAR({expr}), ((MONTH({expr}) - 1) / 3) * 3 + 1, 1)"
+
+
+# The month and year a crosswalk file is named for ("October 2026 ASP NDC-HCPCS
+# Crosswalk 091126.xls"), as the first day of that month; NULL when the name
+# does not start that way.
+_NAMED_MONTH = (
+    "TRY_CONVERT(DATE, CASE WHEN CHARINDEX(' ASP', s.file_name) > 1 "
+    "THEN '1 ' + LEFT(s.file_name, CHARINDEX(' ASP', s.file_name) - 1) END)"
+)
+
+# Written without a WITH so the body can stand inside a query as it is. A file
+# counts only when it has rows in `typed`: a held or refused file has a file
+# record and nothing else, and must not become its quarter.
+_CROSSWALK_BY_QUARTER = f"""
+SELECT q.quarter_start, t.hcpcs_code, CAST(t.ndc AS CHAR(11)) AS ndc,
+    t.labeler_name, t.drug_name, t.hcpcs_dosage, t.pkg_size, t.pkg_qty,
+    t.billunits, t.billunitspkg,
+    t.source_file_id, t.line_number
+FROM (
+    SELECT f.source_file_id, f.quarter_start,
+        ROW_NUMBER() OVER (
+            PARTITION BY f.quarter_start
+            ORDER BY f.as_of DESC, f.source_file_id DESC) AS pick
+    FROM (
+        SELECT s.source_file_id, s.as_of,
+            {_quarter_start(f"COALESCE({_NAMED_MONTH}, s.as_of)")} AS quarter_start
+        FROM meta.source_file AS s
+        WHERE s.source_key = 'reference.cms.asp_crosswalk'
+            AND EXISTS (
+                SELECT 1 FROM {_CROSSWALK_TYPED} AS e
+                WHERE e.source_file_id = s.source_file_id)
+    ) AS f
+) AS q
+JOIN {_CROSSWALK_TYPED} AS t
+    ON t.source_file_id = q.source_file_id
+WHERE q.pick = 1
+"""
+
 # An account number is compared as a number: ABC and CuraScript print leading
 # zeros in one report and not in another.
+#
+# The conversion picks one crosswalk quarter per (invoice quarter, NDC), not
+# per line: a few thousand pairs against eight quarters, and the lines then
+# join it on two plain columns, which the database can hash.
 _PURCHASE = f"""
 WITH p AS (
     SELECT 'wholesaler.abc.purchases' AS source_key, 'ABC' AS wholesaler,
@@ -120,13 +198,51 @@ WITH p AS (
         i.extended_price, i.contract_lead_name,
         CAST(NULL AS NVARCHAR(2000)), i.source_file_id, i.line_number
     FROM pres.wholesaler_mckesson_invoice AS i
+),
+pq AS (
+    SELECT p.*, {_quarter_start("p.invoice_date")} AS invoice_quarter FROM p
+),
+xn AS (
+    SELECT k.quarter_start, k.ndc, COUNT(DISTINCT k.hcpcs_code) AS codes,
+        MIN(k.hcpcs_code) AS hcpcs_code, MIN(k.labeler_name) AS labeler_name,
+        MIN(k.billunitspkg) AS billunitspkg
+    FROM {_CROSSWALK_QUARTER} AS k
+    GROUP BY k.quarter_start, k.ndc
+),
+want AS (
+    SELECT DISTINCT d.invoice_quarter, d.ndc FROM pq AS d
+    WHERE d.invoice_quarter IS NOT NULL AND d.ndc IS NOT NULL
+),
+x AS (
+    SELECT w.invoice_quarter, w.ndc, n.quarter_start, n.codes, n.hcpcs_code,
+        n.labeler_name, n.billunitspkg,
+        ROW_NUMBER() OVER (
+            PARTITION BY w.invoice_quarter, w.ndc
+            ORDER BY ABS(DATEDIFF(MONTH, w.invoice_quarter, n.quarter_start)),
+                n.quarter_start) AS pick
+    FROM want AS w
+    JOIN xn AS n ON n.ndc = w.ndc
 )
 SELECT p.source_key, p.wholesaler, p.account_number, p.account_name, p.invoice_date,
     p.invoice_number, p.ndc, p.item_description, p.quantity, p.amount,
     p.price_agreement, p.vendor_340b_id,
+    CASE WHEN x.codes = 1 THEN x.hcpcs_code END AS hcpcs_code,
+    x.labeler_name,
+    CASE WHEN x.codes = 1 THEN x.billunitspkg END AS billunitspkg,
+    CAST(CASE WHEN x.codes = 1 THEN p.quantity * x.billunitspkg END
+        AS DECIMAL(38, 6)) AS billing_units,
+    x.quarter_start AS crosswalk_quarter,
+    CASE WHEN p.invoice_date IS NULL THEN 'no invoice date'
+         WHEN p.ndc IS NULL THEN 'no NDC on the line'
+         WHEN x.ndc IS NULL THEN 'NDC not in the crosswalk'
+         WHEN x.codes > 1 THEN 'NDC bills under several codes'
+         WHEN x.quarter_start = p.invoice_quarter THEN 'converted'
+         ELSE 'converted, nearest quarter' END AS conversion_status,
     m.site_type, m.site, m.covered_entity, m.program,
     p.source_file_id, p.line_number
-FROM p
+FROM pq AS p
+LEFT HASH JOIN x
+    ON x.invoice_quarter = p.invoice_quarter AND x.ndc = p.ndc AND x.pick = 1
 LEFT JOIN {_ACCOUNT_MAP} AS m
     ON m.wholesaler = p.wholesaler
     AND TRY_CAST(m.account_number AS BIGINT) = TRY_CAST(p.account_number AS BIGINT)
@@ -437,12 +553,18 @@ LEFT JOIN {_LOCATION_MAP} AS m
 
 #: name -> (the objects that must exist before the view can be created, body)
 EVENT_VIEWS: dict[str, tuple[tuple[str, ...], str]] = {
+    # Before the purchases, which read it.
+    _CROSSWALK_QUARTER: (
+        (_CROSSWALK_TYPED, "meta.source_file"),
+        _CROSSWALK_BY_QUARTER,
+    ),
     "pres.event_purchase": (
         (
             "pres.wholesaler_abc_purchases",
             "pres.wholesaler_cardinal_invoice",
             "pres.wholesaler_curascript_invoice",
             "pres.wholesaler_mckesson_invoice",
+            _CROSSWALK_QUARTER,
             _ACCOUNT_MAP,
         ),
         _PURCHASE,

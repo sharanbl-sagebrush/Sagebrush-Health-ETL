@@ -13,7 +13,7 @@ class TestEventStatements:
 
     def test_one_guarded_statement_per_view(self):
         statements = event_statements()
-        assert len(statements) == len(EVENT_VIEWS) == 4
+        assert len(statements) == len(EVENT_VIEWS) == 5
         for (name, (needs, _body)), sql in zip(EVENT_VIEWS.items(), statements, strict=True):
             assert sql.startswith("IF OBJECT_ID(")
             assert f"CREATE OR ALTER VIEW {name} AS" in sql
@@ -27,8 +27,91 @@ class TestEventStatements:
 
     def test_every_object_a_view_reads_is_in_its_guard(self):
         for _name, (needs, body) in EVENT_VIEWS.items():
-            read = set(re.findall(r"(?:FROM|JOIN)\s+(pres\.\w+)", body))
+            read = set(re.findall(r"(?:FROM|JOIN)\s+((?:pres|typed|meta)\.\w+)", body))
             assert read <= set(needs)
+
+    def test_the_crosswalk_quarter_is_the_one_the_file_is_named_for(self):
+        """The October 2026 file's as-of is its upload folder, 2026-11-17;
+        the quarter comes from the name, and from the as-of only when the
+        name gives no month. Every file is read whole from ``typed``: the
+        current view cannot say which factor was in force on a date."""
+        needs, body = EVENT_VIEWS["pres.reference_cms_asp_crosswalk_quarter"]
+        assert "typed.reference_cms_asp_crosswalk" in needs and "meta.source_file" in needs
+        assert "LEFT(s.file_name, CHARINDEX(' ASP', s.file_name) - 1)" in body
+        assert "CHARINDEX(' ASP', s.file_name) > 1" in body  # LEFT(x, -1) is an error
+        assert re.search(r"COALESCE\(TRY_CONVERT\(DATE, .*\), s\.as_of\)", body)
+        # a held or refused file has no typed rows and is never its quarter
+        assert "AND EXISTS (" in body
+        # two loaded files of one quarter: the later as-of
+        assert "PARTITION BY f.quarter_start" in body
+        assert "ORDER BY f.as_of DESC, f.source_file_id DESC" in body
+        # it stands inside another query as it is
+        assert not body.lstrip().startswith("WITH")
+
+    def test_the_crosswalk_quarters_come_before_the_purchases(self):
+        names = list(EVENT_VIEWS)
+        quarter = "pres.reference_cms_asp_crosswalk_quarter"
+        assert names.index(quarter) < names.index("pres.event_purchase")
+        assert quarter in EVENT_VIEWS["pres.event_purchase"][0]
+
+    def test_a_purchase_carries_billing_units_beside_its_packages(self):
+        """Packages x the factor of the quarter the invoice is dated in. The
+        package quantity, NDC and amount stay as delivered: a manufacturer is
+        answered per NDC in packages, an administration in units."""
+        _needs, body = EVENT_VIEWS["pres.event_purchase"]
+        final = body[body.rindex("SELECT p.source_key") :]
+        for column in ("p.ndc", "p.quantity", "p.amount", "m.covered_entity", "m.program"):
+            assert column in final
+        for column in (
+            "hcpcs_code",
+            "labeler_name",
+            "billunitspkg",
+            "billing_units",
+            "crosswalk_quarter",
+            "conversion_status",
+        ):
+            assert re.search(rf"\b{column}\b", final)
+        assert "p.quantity * x.billunitspkg" in final
+        assert (
+            "DATEFROMPARTS(YEAR(p.invoice_date), ((MONTH(p.invoice_date) - 1) / 3) * 3 + 1, 1)"
+            in body
+        )
+
+    def test_a_missing_quarter_takes_the_nearest_and_says_so(self):
+        """Developer, 2026-12-04. The nearest quarter that lists the NDC, the
+        earlier of two equally near; the status tells it from a factor read
+        in the invoice's own quarter."""
+        _needs, body = EVENT_VIEWS["pres.event_purchase"]
+        assert "ORDER BY ABS(DATEDIFF(MONTH, w.invoice_quarter, n.quarter_start))," in body
+        case = body[
+            body.index("CASE WHEN p.invoice_date IS NULL") : body.index("AS conversion_status")
+        ]
+        assert "WHEN x.quarter_start = p.invoice_quarter THEN 'converted'" in case
+        assert "ELSE 'converted, nearest quarter'" in case
+
+    def test_a_line_that_cannot_be_converted_has_no_units_and_a_reason(self):
+        _needs, body = EVENT_VIEWS["pres.event_purchase"]
+        case = body[
+            body.index("CASE WHEN p.invoice_date IS NULL") : body.index("AS conversion_status")
+        ]
+        reasons = (
+            "'no invoice date'",
+            "'no NDC on the line'",
+            "'NDC not in the crosswalk'",
+            "'NDC bills under several codes'",
+            "'converted'",
+        )
+        positions = [case.index(reason) for reason in reasons]
+        assert positions == sorted(positions)
+        # an NDC under several codes gets no code, no factor and no units
+        assert body.count("CASE WHEN x.codes = 1 THEN") == 3
+
+    def test_the_conversion_joins_on_plain_columns(self):
+        # one crosswalk quarter per (invoice quarter, NDC), hashed to the lines
+        _needs, body = EVENT_VIEWS["pres.event_purchase"]
+        assert "SELECT DISTINCT d.invoice_quarter, d.ndc FROM pq AS d" in body
+        assert "LEFT HASH JOIN x" in body
+        assert "ON x.invoice_quarter = p.invoice_quarter AND x.ndc = p.ndc AND x.pick = 1" in body
 
     def test_mckesson_is_taken_once(self):
         """Both McKesson reports carry the same lines; the invoice report
