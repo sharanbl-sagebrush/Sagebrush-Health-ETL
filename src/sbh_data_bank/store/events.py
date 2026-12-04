@@ -125,6 +125,34 @@ What the views decide, and nothing more:
     by its day, so a single month never balances: a vial bought in March
     is given in April. Sum a run of months.
 
+``pres.recon_administration_cost``
+    One row per administration with everything needed to cost it: the
+    patient, the clinic and its covered entity, the Athena department, the
+    two qualification flags, whose drug it was, and a wholesaler invoice
+    with its account, the account's entity and program, and the price per
+    billing unit (developer, 2026-12-04: "we don't have to match exactly
+    which wholesaler invoice we used. As long as we pick up the right 340b
+    account, its CE, patients and match them all"; the purpose is return
+    per patient). The invoice is ASSIGNED, not traced: nothing in the data
+    says which vial a patient received. It is the latest invoice line for
+    the drug dated before the day of the administration, on a clinic account
+    whose site names the administration's clinic, preferred in this order:
+    an account whose program fits the patient (340B for a 340B patient,
+    anything else for a patient who is not) before one that does not; an
+    invoice dated before the day before one dated on or after it (developer:
+    "assign the invoice from the day before the administration as much as
+    possible"); the same NDC before
+    another NDC of the same billing code. Only sale lines with units and
+    an amount are candidates. ``purchase_match`` says which of those held,
+    or why there is no invoice: drug a pharmacy supplied, FPCC's drug, no
+    billing code, or no purchase of the drug on an account of that clinic.
+    ``estimated_drug_cost`` is the administration's units at that line's
+    price; one invoice line can be assigned to more units than it holds,
+    so the costs do not add up to the purchases and are not meant to.
+    ``athena_department`` is the patient's department on the Athena
+    eligibility list by name letters and date of birth; when the list has
+    several (``athena_departments`` > 1) it is the first in name order.
+
 A row whose account or place the mapping does not know, or knows without an
 entity, has ``covered_entity`` NULL. It is counted for no entity and is found
 with ``WHERE covered_entity IS NULL``.
@@ -650,6 +678,157 @@ LEFT JOIN d ON d.hcpcs_code = l.hcpcs_code
 GROUP BY l.month, l.hcpcs_code, d.description
 """
 
+_ATHENA = "pres.ehr_athena_eligibility"
+
+# How an administration is given an invoice. Pairing every administration
+# with every invoice line of its drug is 5.8 million pairs, and ranking them
+# took the view from seconds to over ten minutes (2026-12-04: 76 seconds for
+# the sort alone, 30 still with the sort replaced by an aggregate and the
+# keys cast narrow). So nothing is paired. Invoice lines and administrations
+# of one clinic and billing code are laid on one line of dates, and each
+# administration reads the latest invoice line behind it and the earliest
+# ahead of it with a running MAX and MIN: tens of thousands of rows, sorted
+# once per window. On a shared day the administration sorts ahead of the
+# invoice (`kind`), so an invoice dated the same day is not behind it: the
+# drug given that morning was not the drug invoiced that day (developer,
+# 2026-12-04: "assign the invoice from the day before the administration as
+# much as possible").
+#
+# A `stamp` is an invoice line as one number that sorts by date: the day
+# count times a step, plus the line's own number. A `pool` is the kind of
+# account, 1 for 340B and 0 for anything else. An administration stands in
+# both pools, once as `fit` = 1 (the pool its patient calls for) and once as
+# `fit` = 0, so the account that fits is always preferred and the other is
+# still found. An account's site names the clinics it buys for
+# ("CT + SC + NV"); that text is compared with each clinic once per invoice
+# line, and the keys are cast narrow, because hashing the views'
+# NVARCHAR(2000) columns was a cost of its own.
+_STAMP_STEP = 10_000_000  # more invoice lines than the purchases will ever hold
+_PROGRAM_FITS = (
+    "(w.drug_source = '340B' AND b.program = '340B')"
+    " OR (w.drug_source = 'not 340B' AND (b.program IS NULL OR b.program <> '340B'))"
+)
+_LINE = "PARTITION BY v.clinic, v.hcpcs_code, v.pool"
+_BEHIND = "ORDER BY v.day, v.kind ROWS UNBOUNDED PRECEDING"
+_AHEAD = "ORDER BY v.day, v.kind ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING"
+
+
+def _first_stamp(fit: int) -> str:
+    """The stamps one administration read, in the order they are preferred:
+    an invoice dated before the day before one dated on or after it, and
+    the same NDC before another NDC of the same billing code."""
+    columns = ("ndc_before", "code_before", "ndc_after", "code_after")
+    return ", ".join(f"MAX(CASE WHEN o.fit = {fit} THEN o.{c} END)" for c in columns)
+
+
+_ADMINISTRATION_COST = f"""
+WITH want AS (
+    SELECT DISTINCT CAST(e.clinic AS VARCHAR(100)) AS clinic,
+        CAST(e.drug_source AS VARCHAR(8)) AS drug_source,
+        CAST(e.hcpcs_code AS VARCHAR(20)) AS hcpcs_code, e.ndc, e.administration_date
+    FROM pres.event_administration AS e
+    WHERE e.inventory_type = 'Buy & Bill' AND e.drug_source <> 'FPCC'
+        AND e.hcpcs_code IS NOT NULL AND e.clinic IS NOT NULL
+        AND e.administration_date IS NOT NULL
+),
+buy AS (
+    SELECT p.wholesaler, p.account_number, p.site, p.covered_entity, p.program,
+        p.invoice_number, p.invoice_date, p.ndc, p.hcpcs_code,
+        CAST(p.amount / p.billing_units AS DECIMAL(38, 6)) AS unit_cost,
+        p.source_file_id, p.line_number,
+        ROW_NUMBER() OVER (
+            ORDER BY p.invoice_date, p.wholesaler, p.invoice_number,
+                p.source_file_id, p.line_number) AS buy_id
+    FROM pres.event_purchase AS p
+    WHERE p.site_type = 'clinic' AND p.billing_units > 0 AND p.amount > 0
+        AND p.invoice_date IS NOT NULL
+),
+ev AS (
+    SELECT CAST(c.clinic AS VARCHAR(100)) AS clinic,
+        CAST(b.hcpcs_code AS VARCHAR(20)) AS hcpcs_code, b.ndc,
+        CASE WHEN b.program = '340B' THEN 1 ELSE 0 END AS pool,
+        b.invoice_date AS day, 1 AS kind,
+        CAST(DATEDIFF(DAY, '19000101', b.invoice_date) AS BIGINT) * {_STAMP_STEP}
+            + b.buy_id AS stamp,
+        CAST(NULL AS VARCHAR(8)) AS drug_source, CAST(NULL AS INT) AS fit
+    FROM buy AS b
+    JOIN (
+        SELECT DISTINCT m.clinic FROM {_LOCATION_MAP} AS m WHERE m.clinic IS NOT NULL
+    ) AS c ON b.site LIKE '%' + c.clinic + '%'
+    UNION ALL
+    SELECT w.clinic, w.hcpcs_code, w.ndc,
+        CASE WHEN (w.drug_source = '340B' AND f.fit = 1)
+                OR (w.drug_source <> '340B' AND f.fit = 0) THEN 1 ELSE 0 END,
+        w.administration_date, 0, CAST(NULL AS BIGINT), w.drug_source, f.fit
+    FROM want AS w
+    CROSS JOIN (VALUES (1), (0)) AS f(fit)
+),
+asof AS (
+    SELECT v.clinic, v.hcpcs_code, v.ndc, v.day, v.kind, v.drug_source, v.fit,
+        MAX(v.stamp) OVER ({_LINE}, v.ndc {_BEHIND}) AS ndc_before,
+        MIN(v.stamp) OVER ({_LINE}, v.ndc {_AHEAD}) AS ndc_after,
+        MAX(v.stamp) OVER ({_LINE} {_BEHIND}) AS code_before,
+        MIN(v.stamp) OVER ({_LINE} {_AHEAD}) AS code_after
+    FROM ev AS v
+),
+best AS (
+    SELECT o.clinic, o.drug_source, o.hcpcs_code, o.ndc, o.day AS administration_date,
+        COALESCE({_first_stamp(1)},
+            {_first_stamp(0)}) AS stamp
+    FROM asof AS o
+    WHERE o.kind = 0
+    GROUP BY o.clinic, o.drug_source, o.hcpcs_code, o.ndc, o.day
+),
+pick AS (
+    SELECT w.clinic, w.drug_source, w.hcpcs_code, w.ndc, w.administration_date,
+        b.wholesaler, b.account_number, b.site, b.covered_entity, b.program,
+        b.invoice_number, b.invoice_date, b.ndc AS invoice_ndc, b.unit_cost,
+        b.source_file_id, b.line_number,
+        CAST(CASE WHEN {_PROGRAM_FITS} THEN 1 ELSE 0 END AS BIT) AS program_fits
+    FROM best AS w
+    INNER HASH JOIN buy AS b ON b.buy_id = w.stamp % {_STAMP_STEP}
+),
+ath AS (
+    SELECT {_name_key("t.patient_lastname + t.patient_firstname")} AS name_key,
+        t.patientdob AS dob, MIN(t.curr_dprtmnt) AS department,
+        COUNT(DISTINCT t.curr_dprtmnt) AS departments
+    FROM {_ATHENA} AS t
+    GROUP BY {_name_key("t.patient_lastname + t.patient_firstname")}, t.patientdob
+)
+SELECT a.administration_date, a.clinic, a.covered_entity,
+    a.patient_identifier, a.patient_name, a.patient_dob,
+    ath.department AS athena_department,
+    COALESCE(ath.departments, 0) AS athena_departments,
+    a.primary_payer, a.secondary_payer,
+    a.inventory_type, a.drug_source, a.fpcc_match,
+    a.qualified_std891132, a.qualified_std891281,
+    a.ndc, a.drug_name, a.hcpcs_code, a.billing_units,
+    CASE WHEN a.inventory_type <> 'Buy & Bill' THEN 'not clinic stock: drug supplied by a pharmacy'
+         WHEN a.drug_source = 'FPCC' THEN 'FPCC drug: bought by FPCC, no invoice of ours'
+         WHEN a.hcpcs_code IS NULL THEN 'no billing code on the administration'
+         WHEN x.invoice_number IS NULL THEN 'no purchase of this drug on an account of this clinic'
+         WHEN x.program_fits = 0 THEN 'invoice assigned, account program does not fit the patient'
+         WHEN x.invoice_date >= a.administration_date
+             THEN 'invoice assigned, dated on or after the administration'
+         ELSE 'invoice assigned' END AS purchase_match,
+    x.wholesaler, x.account_number, x.site AS account_site,
+    x.covered_entity AS account_covered_entity, x.program AS account_program,
+    x.invoice_number, x.invoice_date, x.invoice_ndc,
+    DATEDIFF(DAY, x.invoice_date, a.administration_date) AS invoice_days_before,
+    x.unit_cost,
+    CAST(a.billing_units * x.unit_cost AS DECIMAL(38, 4)) AS estimated_drug_cost,
+    x.source_file_id AS invoice_file_id, x.line_number AS invoice_line_number,
+    a.source_file_id, a.line_number
+FROM pres.event_administration AS a
+LEFT HASH JOIN pick AS x
+    ON x.clinic = a.clinic AND x.drug_source = a.drug_source
+    AND x.hcpcs_code = a.hcpcs_code AND x.ndc = a.ndc
+    AND x.administration_date = a.administration_date
+    AND a.inventory_type = 'Buy & Bill'
+LEFT HASH JOIN ath
+    ON ath.dob = a.patient_dob AND ath.name_key = {_name_key("a.patient_name")}
+"""
+
 #: name -> (the objects that must exist before the view can be created, body)
 EVENT_VIEWS: dict[str, tuple[tuple[str, ...], str]] = {
     # Before the purchases, which read it.
@@ -705,6 +884,10 @@ EVENT_VIEWS: dict[str, tuple[tuple[str, ...], str]] = {
     _UNIT_LEDGER: (
         ("pres.event_purchase", "pres.event_administration"),
         _UNIT_LEDGER_BODY,
+    ),
+    "pres.recon_administration_cost": (
+        ("pres.event_purchase", "pres.event_administration", _ATHENA, _LOCATION_MAP),
+        _ADMINISTRATION_COST,
     ),
     "pres.recon_units_by_code_month": (
         (_UNIT_LEDGER, _CROSSWALK_QUARTER),

@@ -13,7 +13,7 @@ class TestEventStatements:
 
     def test_one_guarded_statement_per_view(self):
         statements = event_statements()
-        assert len(statements) == len(EVENT_VIEWS) == 7
+        assert len(statements) == len(EVENT_VIEWS) == 8
         for (name, (needs, _body)), sql in zip(EVENT_VIEWS.items(), statements, strict=True):
             assert sql.startswith("IF OBJECT_ID(")
             assert f"CREATE OR ALTER VIEW {name} AS" in sql
@@ -221,3 +221,70 @@ class TestEventStatements:
             for c in ("bought_340b", "bought_wac", "bought_program_not_stated")
         ]
         assert order == sorted(order)
+
+    def test_an_administration_is_given_an_invoice_of_its_own_clinic(self):
+        """Developer, 2026-12-04: the right account, its entity and the
+        patient, not the exact vial. One row per administration."""
+        needs, body = EVENT_VIEWS["pres.recon_administration_cost"]
+        assert {"pres.event_purchase", "pres.event_administration"} <= set(needs)
+        assert "pres.ehr_athena_eligibility" in needs
+        # every administration, with or without an invoice
+        final = body[body.rindex("SELECT a.administration_date") :]
+        assert "FROM pres.event_administration AS a\nLEFT HASH JOIN pick AS x" in final
+        assert "WHERE" not in final
+        # candidates: sale lines of clinic accounts that can be priced per unit
+        assert "p.site_type = 'clinic' AND p.billing_units > 0 AND p.amount > 0" in body
+        # the account's site names the clinic
+        assert "ON b.site LIKE '%' + c.clinic + '%'" in body
+        for column in (
+            "athena_department",
+            "qualified_std891132",
+            "account_number",
+            "account_covered_entity",
+            "account_program",
+            "invoice_number",
+            "unit_cost",
+            "estimated_drug_cost",
+        ):
+            assert re.search(rf"\b{column}\b", final)
+
+    def test_the_invoice_is_preferred_by_program_then_date_then_ndc(self):
+        _needs, body = EVENT_VIEWS["pres.recon_administration_cost"]
+        best = body[body.index("best AS (") : body.index("pick AS (")]
+        wanted = [
+            f"MAX(CASE WHEN o.fit = {fit} THEN o.{column} END)"
+            for fit in (1, 0)
+            for column in ("ndc_before", "code_before", "ndc_after", "code_after")
+        ]
+        positions = [best.index(w) for w in wanted]
+        assert positions == sorted(positions)
+        # an invoice dated on the day is not behind it: administrations sort first
+        assert "b.invoice_date AS day, 1 AS kind" in body
+        assert "w.administration_date, 0, CAST(NULL AS BIGINT)" in body
+        assert "WHERE o.kind = 0" in body
+        assert body.count("ORDER BY v.day, v.kind ROWS UNBOUNDED PRECEDING") == 2
+        assert body.count("ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING") == 2
+
+    def test_fpcc_and_pharmacy_supplied_drug_get_no_invoice_of_ours(self):
+        _needs, body = EVENT_VIEWS["pres.recon_administration_cost"]
+        want = body[body.index("WITH want AS (") : body.index("buy AS (")]
+        assert "e.inventory_type = 'Buy & Bill' AND e.drug_source <> 'FPCC'" in want
+        case = body[body.index("CASE WHEN a.inventory_type <> 'Buy & Bill'") :]
+        case = case[: case.index("AS purchase_match")]
+        reasons = (
+            "'not clinic stock: drug supplied by a pharmacy'",
+            "'FPCC drug: bought by FPCC, no invoice of ours'",
+            "'no billing code on the administration'",
+            "'no purchase of this drug on an account of this clinic'",
+            "'invoice assigned, account program does not fit the patient'",
+            "'invoice assigned, dated on or after the administration'",
+            "'invoice assigned'",
+        )
+        positions = [case.index(reason) for reason in reasons]
+        assert positions == sorted(positions)
+
+    def test_administrations_and_invoices_are_never_paired(self):
+        # 5.8 million pairs took the view past ten minutes (2026-12-04)
+        _needs, body = EVENT_VIEWS["pres.recon_administration_cost"]
+        assert "ON b.hcpcs_code = w.hcpcs_code" not in body
+        assert "UNION ALL" in body and "PARTITION BY v.clinic, v.hcpcs_code, v.pool" in body

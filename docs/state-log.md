@@ -678,7 +678,7 @@ the end, one bullet per day or event, as before.
   way. Measured before the views were applied, by running their bodies
   as queries: the view keeps its 44,785 lines and $101,194,945.09, and
   the audit period (2025-01-01 to 2026-10-20) its $43,153,559.29.
-  Clinic accounts in the period, 5,469 lines, $20,255,573.40: 5,139
+  Clinic accounts in the period, 5,469 lines, $20,262,573.40: 5,139
   converted ($20,030,863.50, 98.9%; 1,151,851.2 units), 97 by nearest
   quarter ($202,076.01; 27,876 units), 197 with no NDC ($0, ABC), 33
   with an NDC in no quarter ($29,252.80), 3 under several codes
@@ -732,3 +732,58 @@ the end, one bullet per day or event, as before.
   bought on accounts the map calls contract pharmacy or leaves
   unassigned, and FPCC orders the list did not match are the first
   things to rule out. The quarter view gained `short_description`
+- 2026-12-04: **an administration carries an assigned invoice and a
+  cost**, for return per patient (developer: "we don't have to match
+  exactly which wholesaler invoice we used. As long as we pick up the
+  right 340b account, its CE, patients and match them all, it should
+  be fine. By doing this, we can calculate ROI at patient level").
+  `pres.recon_administration_cost` is one row per administration:
+  patient, clinic and its entity, Athena department, the two
+  qualification flags, whose drug it was, and the latest invoice line
+  for the drug on or before the day on a clinic account whose site
+  names that clinic, with the account, its entity and program, the
+  price per billing unit and the units at that price. Preferred in
+  order: an account whose program fits the patient, an invoice on or
+  before the day, the same NDC. The invoice is assigned, not traced:
+  only 2,784 of the 29,199 buy-and-bill administrations of the audit
+  period find their lot number on an invoice at all (CuraScript prints
+  a lot on 469 of 7,843 lines; no other wholesaler does), and the
+  developer does not want lots. One invoice line can be assigned to
+  more units than it holds, so the costs do not sum to the purchases.
+  Audit period, 33,821 administration rows: 19,915 assigned cleanly
+  ($12,669,357.48), 565 assigned to an account whose program does not
+  fit the patient ($3,174,855.95), 61 to an invoice dated after the
+  administration ($35,160.46), 5,881 with no purchase of the drug on
+  an account of their clinic (8,504 units, small items), 4,622
+  pharmacy-supplied, 2,025 FPCC's drug, 752 with no billing code. Of
+  the assigned rows 19,336 take an invoice of the same NDC and 18,463
+  one dated within thirty days before. The 565 are two different
+  things: 428 rows are 340B patients whose drug the clinic only ever
+  bought on a WAC or unmarked account (CT 242, $884,081.71; SC 178,
+  $2,146,177.62; NV 8), 340B price not used; 137 rows are patients
+  who are not 340B and whose drug the clinic only bought on a 340B
+  account ($140,596.63: NV 110, CT 19, SC 8), which is the pattern an
+  auditor calls diversion and is for the developer to look at. Athena
+  department: one for 27,355 buy-and-bill rows, none for 1,730,
+  several for 114. Pairing every administration with every invoice
+  line of its drug (5.8 million pairs) took the view past ten minutes;
+  it now lays both on one line of dates and carries the latest invoice
+  forward, and reads all 65,835 rows in about fifteen seconds. Not in
+  it: what was paid for the administration, which is the other half
+  of a return. Corrected above: clinic purchases in the period are
+  $20,262,573.40; the entry and the commit message of e57fc85 said
+  $20,255,573.40, a slip in adding the three programs
+- 2026-12-04, the same view, before it was applied: **an invoice dated
+  on the day of the administration is not before it** (developer:
+  "assign the invoice from the day before the administration as much
+  as possible"). The numbers of the entry above move by a row or two
+  and these are the ones in the database: 19,914 assigned cleanly
+  ($12,674,313.86), 565 to an account whose program does not fit
+  ($3,175,399.38), 62 to an invoice dated on or after the day
+  ($36,716.99); the other four groups are unchanged. Of the 20,541
+  assigned rows 20,477 take an invoice dated strictly before the
+  administration and 18,394 one from the thirty days before. The cost
+  is the administration's own units at the invoice line's price per
+  billing unit (line amount over line units), never the line's whole
+  amount, so a vial shared by several patients is charged to each for
+  what each received
