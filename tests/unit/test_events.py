@@ -13,7 +13,7 @@ class TestEventStatements:
 
     def test_one_guarded_statement_per_view(self):
         statements = event_statements()
-        assert len(statements) == len(EVENT_VIEWS) == 5
+        assert len(statements) == len(EVENT_VIEWS) == 7
         for (name, (needs, _body)), sql in zip(EVENT_VIEWS.items(), statements, strict=True):
             assert sql.startswith("IF OBJECT_ID(")
             assert f"CREATE OR ALTER VIEW {name} AS" in sql
@@ -170,3 +170,54 @@ class TestEventStatements:
             final = body[body.rindex("SELECT") :]
             assert "m.covered_entity" in final
             assert "source_file_id" in final and "line_number" in final
+
+    def test_the_unit_ledger_stacks_the_two_sides_and_filters_nothing(self):
+        """Purchases and administrations are summed apart and stacked, never
+        joined; no line is left out and none is given to a clinic."""
+        names = list(EVENT_VIEWS)
+        ledger = "pres.recon_unit_ledger"
+        assert names.index("pres.event_purchase") < names.index(ledger)
+        assert names.index("pres.event_administration") < names.index(ledger)
+        needs, body = EVENT_VIEWS[ledger]
+        assert set(needs) == {"pres.event_purchase", "pres.event_administration"}
+        assert body.count("UNION ALL") == 1 and "JOIN" not in body and "WHERE" not in body
+        purchase, administration = body.split("UNION ALL")
+        assert "DATEFROMPARTS(YEAR(p.invoice_date), MONTH(p.invoice_date), 1)" in purchase
+        for column in ("p.account_number", "p.site AS place", "p.covered_entity", "p.program"):
+            assert column in purchase
+        for column in ("a.clinic", "a.covered_entity", "a.inventory_type", "a.drug_source"):
+            assert column in administration
+        # a line without units still counts
+        assert body.count("IS NULL THEN 1 ELSE 0 END") == 2
+        # it stands inside another query as it is
+        assert not body.lstrip().startswith("WITH")
+
+    def test_the_comparison_counts_clinic_stock_against_buy_and_bill_without_fpcc(self):
+        """Bought is what the clinic accounts bought. Administered is
+        buy-and-bill inventory less the rows whose drug was FPCC's; drug a
+        pharmacy sent for a named patient was never bought by the clinic."""
+        names = list(EVENT_VIEWS)
+        view = "pres.recon_units_by_code_month"
+        assert names.index("pres.recon_unit_ledger") < names.index(view)
+        _needs, body = EVENT_VIEWS[view]
+        bought = "l.side = 'purchase' AND l.site_type = 'clinic'"
+        given = "l.side = 'administration' AND l.inventory_type = 'Buy & Bill'"
+        assert f"SUM(CASE WHEN {bought} THEN l.billing_units ELSE 0 END) AS bought," in body
+        assert (
+            f"SUM(CASE WHEN {given} AND l.drug_source <> 'FPCC' THEN l.billing_units ELSE 0 END)"
+            " AS administered," in body
+        )
+        assert f"{given} AND l.drug_source = 'FPCC' THEN l.billing_units ELSE 0 END)" in body
+        assert "l.inventory_type <> 'Buy & Bill'" in body
+        assert "(l.site_type IS NULL OR l.site_type <> 'clinic')" in body
+        assert "GROUP BY l.month, l.hcpcs_code, d.description" in body
+
+    def test_bought_is_split_by_program_and_the_three_parts_are_the_whole(self):
+        _needs, body = EVENT_VIEWS["pres.recon_units_by_code_month"]
+        assert "l.program = '340B'" in body and "l.program = 'WAC'" in body
+        assert "(l.program IS NULL OR l.program NOT IN ('340B', 'WAC'))" in body
+        order = [
+            body.index(f"AS {c}")
+            for c in ("bought_340b", "bought_wac", "bought_program_not_stated")
+        ]
+        assert order == sorted(order)

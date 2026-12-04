@@ -100,6 +100,31 @@ What the views decide, and nothing more:
     identifier of the matched administration; join back to the list by
     file and line.
 
+``pres.recon_unit_ledger``
+    Both sides of the unit comparison stacked, summed by month and billing
+    code (developer, 2026-12-04). A ``purchase`` row is one wholesaler
+    account's lines for a code in a month, with the account's site, covered
+    entity, site type and program (340B, WAC, not stated); an
+    ``administration`` row is one clinic's administrations of a code in a
+    month, by inventory type and ``drug_source``. Nothing is filtered and
+    nothing is allocated: three of the largest clinic accounts are shared
+    by two or three clinics (``place`` reads ``CT + SC + NV``), so a
+    purchase is not given to a clinic here. Lines without units keep their
+    count, packages and amount under a NULL code.
+
+``pres.recon_units_by_code_month``
+    One row per month and billing code: what the clinic accounts bought
+    (in all and by program), what the clinics administered from their own
+    stock, and the difference. ``bought`` is clinic accounts only;
+    ``bought_on_other_accounts`` is the same code on a contract-pharmacy
+    or unassigned account. ``administered`` is buy-and-bill inventory
+    without the rows whose drug was FPCC's, which are in
+    ``administered_fpcc_drug``; ``administered_other_inventory`` is drug
+    that arrived from a pharmacy for a named patient and was never bought
+    by the clinic. A purchase is dated by its invoice and an administration
+    by its day, so a single month never balances: a vial bought in March
+    is given in April. Sum a run of months.
+
 A row whose account or place the mapping does not know, or knows without an
 entity, has ``covered_entity`` NULL. It is counted for no entity and is found
 with ``WHERE covered_entity IS NULL``.
@@ -134,7 +159,7 @@ _NAMED_MONTH = (
 # record and nothing else, and must not become its quarter.
 _CROSSWALK_BY_QUARTER = f"""
 SELECT q.quarter_start, t.hcpcs_code, CAST(t.ndc AS CHAR(11)) AS ndc,
-    t.labeler_name, t.drug_name, t.hcpcs_dosage, t.pkg_size, t.pkg_qty,
+    t.short_description, t.labeler_name, t.drug_name, t.hcpcs_dosage, t.pkg_size, t.pkg_qty,
     t.billunits, t.billunitspkg,
     t.source_file_id, t.line_number
 FROM (
@@ -551,6 +576,80 @@ LEFT JOIN {_LOCATION_MAP} AS m
     AND m.value_2 = a.location
 """
 
+_UNIT_LEDGER = "pres.recon_unit_ledger"
+_NO_TEXT = "CAST(NULL AS NVARCHAR(2000))"
+
+
+def _month_start(expr: str) -> str:
+    """The first day of the month a date is in."""
+    return f"DATEFROMPARTS(YEAR({expr}), MONTH({expr}), 1)"
+
+
+# Written without a WITH so the body can stand inside a query as it is. Both
+# sides are summed before they meet: the two event views are never joined
+# to each other, only stacked.
+_UNIT_LEDGER_BODY = f"""
+SELECT 'purchase' AS side, {_month_start("p.invoice_date")} AS month,
+    p.hcpcs_code, p.wholesaler, p.account_number, p.site AS place, p.covered_entity,
+    p.site_type, p.program, {_NO_TEXT} AS inventory_type, {_NO_TEXT} AS drug_source,
+    COUNT(*) AS lines,
+    SUM(CASE WHEN p.billing_units IS NULL THEN 1 ELSE 0 END) AS lines_without_units,
+    SUM(p.quantity) AS packages, SUM(p.amount) AS amount,
+    SUM(p.billing_units) AS billing_units
+FROM pres.event_purchase AS p
+GROUP BY {_month_start("p.invoice_date")}, p.hcpcs_code, p.wholesaler, p.account_number,
+    p.site, p.covered_entity, p.site_type, p.program
+UNION ALL
+SELECT 'administration', {_month_start("a.administration_date")},
+    a.hcpcs_code, {_NO_TEXT}, {_NO_TEXT}, a.clinic, a.covered_entity,
+    {_NO_TEXT}, {_NO_TEXT}, a.inventory_type, a.drug_source,
+    COUNT(*),
+    SUM(CASE WHEN a.billing_units IS NULL THEN 1 ELSE 0 END),
+    CAST(NULL AS DECIMAL(38, 6)), CAST(NULL AS DECIMAL(38, 4)),
+    SUM(a.billing_units)
+FROM pres.event_administration AS a
+GROUP BY {_month_start("a.administration_date")}, a.hcpcs_code, a.clinic, a.covered_entity,
+    a.inventory_type, a.drug_source
+"""
+
+
+def _units(where: str, column: str = "billing_units") -> str:
+    return f"SUM(CASE WHEN {where} THEN l.{column} ELSE 0 END)"
+
+
+_BOUGHT = "l.side = 'purchase' AND l.site_type = 'clinic'"
+_GIVEN = "l.side = 'administration' AND l.inventory_type = 'Buy & Bill'"
+_OURS = f"{_GIVEN} AND l.drug_source <> 'FPCC'"
+
+_UNITS_BY_CODE_MONTH = f"""
+WITH d AS (
+    SELECT k.hcpcs_code, MIN(k.short_description) AS description
+    FROM {_CROSSWALK_QUARTER} AS k
+    GROUP BY k.hcpcs_code
+)
+SELECT l.month, l.hcpcs_code, d.description,
+    {_units(f"{_BOUGHT} AND l.program = '340B'")} AS bought_340b,
+    {_units(f"{_BOUGHT} AND l.program = 'WAC'")} AS bought_wac,
+    {_units(f"{_BOUGHT} AND (l.program IS NULL OR l.program NOT IN ('340B', 'WAC'))")}
+        AS bought_program_not_stated,
+    {_units(_BOUGHT)} AS bought,
+    {_units(_BOUGHT, "packages")} AS bought_packages,
+    {_units(_BOUGHT, "amount")} AS bought_amount,
+    {_units(_BOUGHT, "lines_without_units")} AS bought_lines_without_units,
+    {_units("l.side = 'purchase' AND (l.site_type IS NULL OR l.site_type <> 'clinic')")}
+        AS bought_on_other_accounts,
+    {_units(_OURS)} AS administered,
+    {_units(f"{_GIVEN} AND l.drug_source = '340B'")} AS administered_340b_patient,
+    {_units(f"{_GIVEN} AND l.drug_source = 'not 340B'")} AS administered_not_340b_patient,
+    {_units(f"{_GIVEN} AND l.drug_source = 'FPCC'")} AS administered_fpcc_drug,
+    {_units("l.side = 'administration' AND l.inventory_type <> 'Buy & Bill'")}
+        AS administered_other_inventory,
+    {_units(_BOUGHT)} - {_units(_OURS)} AS bought_less_administered
+FROM {_UNIT_LEDGER} AS l
+LEFT JOIN d ON d.hcpcs_code = l.hcpcs_code
+GROUP BY l.month, l.hcpcs_code, d.description
+"""
+
 #: name -> (the objects that must exist before the view can be created, body)
 EVENT_VIEWS: dict[str, tuple[tuple[str, ...], str]] = {
     # Before the purchases, which read it.
@@ -601,6 +700,15 @@ EVENT_VIEWS: dict[str, tuple[tuple[str, ...], str]] = {
             _LOCATION_MAP,
         ),
         _ADMINISTRATION,
+    ),
+    # After both event views, which it stacks.
+    _UNIT_LEDGER: (
+        ("pres.event_purchase", "pres.event_administration"),
+        _UNIT_LEDGER_BODY,
+    ),
+    "pres.recon_units_by_code_month": (
+        (_UNIT_LEDGER, _CROSSWALK_QUARTER),
+        _UNITS_BY_CODE_MONTH,
     ),
 }
 

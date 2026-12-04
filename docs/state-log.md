@@ -697,3 +697,38 @@ the end, one bullet per day or event, as before.
   the units and the labeler is carried; inventory is asked about per
   340B id and per inventory type, which the entity and program columns
   answer. Not built: the comparison of units bought and administered
+- 2026-12-04: **units bought and units administered sit side by side**
+  (developer: "Go ahead with next steps"). `pres.recon_unit_ledger`
+  stacks the two event views, summed by month and billing code: a
+  purchase row per wholesaler account with its site, entity, site type
+  and program, an administration row per clinic, inventory type and
+  drug source. `pres.recon_units_by_code_month` is one row per month
+  and code: bought on clinic accounts (in all, and 340B / WAC / not
+  stated), bought on other accounts, administered from buy-and-bill
+  stock without FPCC's drug, FPCC's drug, other inventory, and the
+  difference. Nothing is allocated to a clinic: the three largest
+  clinic accounts are shared (ABC 0100583154 by CT, SC and NV under two
+  entities; CuraScript 0120095824 by NV, SC and CT; Cardinal 2057234776
+  by SC and NV), $13.56M of the $20.26M bought on clinic accounts in
+  the audit period, so a per-clinic or per-entity balance needs the
+  split by administrations the developer described on 2026-12-01, and
+  the answer to which entity an administration counts under. Measured
+  by running the bodies as queries: the ledger carries every line of
+  both views (44,785 purchases, $101,194,945.09, 4,624,793.7 units;
+  65,835 administrations, 3,498,924.5 units), the comparison has one
+  row per key (2,536), and both read in under five seconds. Months
+  2025-01 to 2026-10, all clinics: 1,179,727.2 units bought on clinic
+  accounts (340B 1,084,937.2; WAC 49,244; not stated 45,546; 235 lines
+  without units) against 1,222,102 administered, 103.6%, with a
+  further 130,207 units of FPCC's drug. Most large codes sit between
+  95% and 112%. Above: J0717 certolizumab 124.7% (and 103,600 units of
+  it bought on other accounts), J0897 denosumab 135.0%, J3111
+  romosozumab 121.4%, J9312 rituximab 121.4%. Well below: J2327
+  risankizumab 13.6%, J0585 onabotulinumtoxinA 12.7%, J2350
+  ocrelizumab 30.8%, J1756 iron sucrose 56.7%, J9332 efgartigimod
+  bought and never administered (5,400 units). 14 codes (10,243 units)
+  are administered with nothing bought on a clinic account. None of
+  these is explained yet; stock on hand at the start of 2025, drug
+  bought on accounts the map calls contract pharmacy or leaves
+  unassigned, and FPCC orders the list did not match are the first
+  things to rule out. The quarter view gained `short_description`
