@@ -115,7 +115,9 @@ class TestEventStatements:
             "pres.event_purchase",
             "pres.event_administration",
         }
-        assert "WHEN p.wholesaler = 'CuraScript' THEN p.order_number ELSE p.invoice_number" in body
+        assert (
+            "THEN COALESCE(p.original_order_number, p.order_number) ELSE p.invoice_number" in body
+        )
         assert "COALESCE(e.arrival_date, e.order_date) AS from_date" in body
         assert "BETWEEN 0 AND 90" in body
         # the entity that owns the account decides which qualification flag counts
@@ -150,15 +152,33 @@ class TestEventStatements:
         assert set(needs) == {"pres.event_purchase", "pres.recon_order_link"}
         # every clinic line is kept, in the log or not
         assert "LEFT HASH JOIN lk" in body and "WHERE p.site_type = 'clinic'" in body
+        # the chain is built from the same lines, so joining it drops none
+        assert "FROM c AS p\nINNER HASH JOIN ch" in body
         assert "'not in the order log'" in body
         # an order line counts when it reached an invoice, and the line says how
         assert "WHERE k.matched_ref IS NOT NULL" in body
         assert "AS linked_by" in body
 
-    def test_a_curascript_purchase_carries_its_order_number(self):
+    def test_a_curascript_purchase_carries_its_order_and_its_original(self):
         _needs, body = EVENT_VIEWS["pres.event_purchase"]
-        assert "s.order_number, s.source_file_id" in body
-        assert "p.invoice_number, p.order_number, p.ndc" in body
+        assert "s.original_invoice_number, s.original_order_number, s.source_file_id" in body
+        assert "p.invoice_number, p.order_number, p.original_invoice_number" in body
+
+    def test_a_correction_is_netted_onto_the_invoice_it_corrects(self):
+        """CuraScript took back the 340B price on invoices of 2024 in March
+        and April 2025 and billed them again (789 lines on one account). A
+        correction belongs to the purchase it corrects: dated by the original
+        sale, netted with it, and marked when it ended off the 340B price."""
+        _needs, body = EVENT_VIEWS["pres.recon_purchase_order"]
+        assert "p.original_invoice_number <> p.invoice_number" in body
+        assert "MIN(CASE WHEN c.is_correction = 0 THEN c.invoice_date END) AS purchase_date" in body
+        assert "SUM(c.amount) AS net_amount" in body
+        # only a chain that was corrected and ended off the 340B price is rebilled
+        assert "WHEN ch.corrections > 0 AND ch.final_price = 'other' THEN 1" in body
+        # a correction reads the order lines of the order it corrects
+        link = EVENT_VIEWS["pres.recon_order_link"][1]
+        for text in (body, link):
+            assert "COALESCE(p.original_order_number, p.order_number)" in text
 
     def test_an_order_names_its_wholesaler_and_account_as_the_purchases_do(self):
         _needs, body = EVENT_VIEWS["pres.event_order"]

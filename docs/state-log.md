@@ -894,3 +894,24 @@ the end, one bullet per day or event, as before.
   from its agreement rather than from its account. The archive's other
   order sheets (`FIRE MESA-PENDING (2)`, `DELIVERED`) end in July 2024
   and are not loaded. 605 tests
+
+- **2026-12-07 (late): a CuraScript correction is netted onto the
+  invoice it corrects.** The developer's three decisions: net them; a
+  2024 invoice re-priced in 2025 stays out of the reconciliation; a
+  purchase that ended off the 340B price stays in, marked as rebilled
+  (finance and Dr. Raj know of the rebills). `pres.event_purchase`
+  carries CuraScript's `original_invoice_number` and
+  `original_order_number`; `pres.recon_purchase_order` gives every line
+  its `line_kind`, its `purchase_date` (the original sale's date), the
+  chain's net packages and amount, the price it ended at and
+  `rebilled`. Every correction but one finds its original in the
+  report. Of the 340B clinic lines invoiced in the period, 802
+  CuraScript corrections ($1,206,598.37) belong to purchases of 2024
+  and leave it; by purchase date the period holds STD891132
+  $6,985,380.99, STD891281 $6,508,138.74 and STD06489 $243,878.69,
+  $13.74M in all, of which the log reaches $8.49M. Only 3 lines
+  ($16,088.46) of the period are rebilled chains: the rebills of March
+  and April 2025 were of 2024 drug. Left on CuraScript 0120095824 in
+  the first half of 2025 and not in the log: $2.96M, of which $2.03M
+  (169 lines) was sold at a price that is not a 340B price from the
+  start, never corrected. 606 tests

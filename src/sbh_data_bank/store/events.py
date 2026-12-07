@@ -181,7 +181,19 @@ What the views decide, and nothing more:
 ``pres.recon_purchase_order``
     One row per invoice line on a clinic account with what the order log
     says became of it: ``log_match`` and the counts of the order lines that
-    name its number, account and brand. A line the log does not name is
+    name its number, account and brand. CuraScript corrects an invoice
+    with a credit and a new bill dated on the day of the correction, each
+    naming the invoice it corrects; such lines are a ``correction``, and
+    every line carries its chain (the original invoice's lines for that
+    NDC and all their corrections) netted: packages, amount, and the price
+    it ended at. ``purchase_date`` is the date of the original sale, which
+    is what places a purchase in a period: a 2024 invoice re-priced in
+    2025 is a purchase of 2024 (developer, 2026-12-07: net them, and leave
+    those out of the reconciliation). It is NULL when the original is not
+    in the report. ``rebilled`` marks a chain that was corrected and ended
+    at a price that is not a 340B price; it stays in the reconciliation,
+    marked (developer, same day). A correction reads the order lines of
+    the order it corrects. A line the log does not name is
     ``not in the order log``; ``pres.recon_administration_cost`` still
     assigns administrations an invoice by date for those.
 
@@ -259,7 +271,9 @@ WITH p AS (
         a.product_description AS item_description, a.shipped_qty AS quantity,
         a.invoice_ext_amt AS amount, a.contract_abbrev_name AS price_agreement,
         CAST(NULL AS NVARCHAR(2000)) AS vendor_340b_id,
-        CAST(NULL AS NVARCHAR(2000)) AS order_number, a.source_file_id, a.line_number
+        CAST(NULL AS NVARCHAR(2000)) AS order_number,
+        CAST(NULL AS NVARCHAR(2000)) AS original_invoice_number,
+        CAST(NULL AS NVARCHAR(2000)) AS original_order_number, a.source_file_id, a.line_number
     FROM pres.wholesaler_abc_purchases AS a
     UNION ALL
     SELECT 'wholesaler.cardinal.invoice', 'Cardinal',
@@ -267,6 +281,7 @@ WITH p AS (
         c.invoice_number, CAST(c.ndc AS CHAR(11)),
         c.trade_name, c.shipped_quantity,
         c.purchase_amount, c.invoice_type,
+        CAST(NULL AS NVARCHAR(2000)), CAST(NULL AS NVARCHAR(2000)),
         CAST(NULL AS NVARCHAR(2000)), CAST(NULL AS NVARCHAR(2000)),
         c.source_file_id, c.line_number
     FROM pres.wholesaler_cardinal_invoice AS c
@@ -276,7 +291,8 @@ WITH p AS (
         s.invoice_credit_number, CAST(s.ndc AS CHAR(11)),
         s.product_description, s.quantity_shipped_returned,
         s.extended_sell_price_inv, s.agreement_description_inv,
-        CAST(NULL AS NVARCHAR(2000)), s.order_number, s.source_file_id, s.line_number
+        CAST(NULL AS NVARCHAR(2000)), s.order_number,
+        s.original_invoice_number, s.original_order_number, s.source_file_id, s.line_number
     FROM pres.wholesaler_curascript_invoice AS s
     UNION ALL
     SELECT 'wholesaler.mckesson.invoice', 'McKesson',
@@ -286,6 +302,7 @@ WITH p AS (
              THEN i.ndc_upc_current END AS CHAR(11)),
         i.item_description, i.net_quantity,
         i.extended_price, i.contract_lead_name,
+        CAST(NULL AS NVARCHAR(2000)), CAST(NULL AS NVARCHAR(2000)),
         CAST(NULL AS NVARCHAR(2000)), CAST(NULL AS NVARCHAR(2000)),
         i.source_file_id, i.line_number
     FROM pres.wholesaler_mckesson_invoice AS i
@@ -315,7 +332,8 @@ x AS (
     JOIN xn AS n ON n.ndc = w.ndc
 )
 SELECT p.source_key, p.wholesaler, p.account_number, p.account_name, p.invoice_date,
-    p.invoice_number, p.order_number, p.ndc, p.item_description, p.quantity, p.amount,
+    p.invoice_number, p.order_number, p.original_invoice_number, p.original_order_number,
+    p.ndc, p.item_description, p.quantity, p.amount,
     p.price_agreement, p.vendor_340b_id,
     CASE WHEN x.codes = 1 THEN x.hcpcs_code END AS hcpcs_code,
     x.labeler_name,
@@ -964,7 +982,29 @@ def _reference(expr: str) -> str:
 # CuraScript, where the team writes the order number. `ref` is whichever the
 # wholesaler is known by, on both sides.
 _PURCHASE_REF = _reference(
-    "CASE WHEN p.wholesaler = 'CuraScript' THEN p.order_number ELSE p.invoice_number END"
+    "CASE WHEN p.wholesaler = 'CuraScript' THEN COALESCE(p.original_order_number, p.order_number)"
+    " ELSE p.invoice_number END"
+)
+# CuraScript never edits an invoice: a re-pricing is a credit and a new bill,
+# dated on the day of the correction and naming the invoice they correct. A
+# `chain` is an original invoice's lines for one NDC with every correction of
+# them. Only CuraScript names an original; elsewhere a line is its own chain.
+_IS_CORRECTION = (
+    "p.wholesaler = 'CuraScript' AND p.original_invoice_number IS NOT NULL"
+    " AND p.original_invoice_number <> p.invoice_number"
+)
+_CHAIN_REF = _reference(
+    "CASE WHEN p.wholesaler = 'CuraScript'"
+    " THEN COALESCE(p.original_invoice_number, p.invoice_number) ELSE p.invoice_number END"
+)
+# CuraScript prints the price agreement of every line; a 340B price names the
+# program (340B, PHS) or its prime vendor (Apexus). Five characters wide, so
+# it can ride behind a date in one sortable string.
+_PRICE = (
+    "CASE WHEN p.wholesaler <> 'CuraScript' THEN NULL"
+    " WHEN p.price_agreement IS NULL THEN 'none '"
+    " WHEN p.price_agreement LIKE '%340B%' OR p.price_agreement LIKE '%PHS%'"
+    " OR p.price_agreement LIKE '%APEXUS%' THEN '340B ' ELSE 'other' END"
 )
 _PURCHASE_WORD = f"CAST({_first_word('p.item_description')} AS VARCHAR(100))"
 
@@ -1145,9 +1185,39 @@ WITH lk AS (
     WHERE k.matched_ref IS NOT NULL
     GROUP BY k.wholesaler, k.account_number, k.matched_ref, k.product_word
 )
+,
+c AS (
+    SELECT p.*, TRY_CAST(p.account_number AS BIGINT) AS account,
+        CASE WHEN {_IS_CORRECTION} THEN 1 ELSE 0 END AS is_correction,
+        {_CHAIN_REF} AS chain_ref, {_PURCHASE_REF} AS log_ref, {_PURCHASE_WORD} AS word,
+        {_PRICE} AS price
+    FROM pres.event_purchase AS p
+    WHERE p.site_type = 'clinic'
+),
+ch AS (
+    SELECT c.wholesaler, c.account, c.chain_ref, c.ndc,
+        COUNT(*) AS chain_lines, SUM(c.is_correction) AS corrections,
+        SUM(c.quantity) AS net_quantity, SUM(c.amount) AS net_amount,
+        SUM(c.billing_units) AS net_billing_units,
+        MIN(CASE WHEN c.is_correction = 0 THEN c.invoice_date END) AS purchase_date,
+        RIGHT(MAX(CASE WHEN c.amount > 0
+            THEN CONVERT(CHAR(8), c.invoice_date, 112) + c.price END), 5) AS final_price
+    FROM c
+    GROUP BY c.wholesaler, c.account, c.chain_ref, c.ndc
+)
 SELECT p.wholesaler, p.account_number, p.site AS account_site, p.covered_entity, p.program,
     p.invoice_date, p.invoice_number, p.order_number, p.ndc, p.item_description, p.hcpcs_code,
-    p.quantity, p.amount, p.billing_units,
+    p.quantity, p.amount, p.billing_units, p.price_agreement,
+    CASE WHEN p.is_correction = 1 THEN 'correction' ELSE 'sale' END AS line_kind,
+    p.original_invoice_number,
+    CASE WHEN p.wholesaler = 'CuraScript' THEN ch.purchase_date ELSE p.invoice_date END
+        AS purchase_date,
+    ch.chain_lines, ch.corrections AS chain_corrections, ch.net_quantity AS chain_net_quantity,
+    ch.net_amount AS chain_net_amount, ch.net_billing_units AS chain_net_billing_units,
+    CASE ch.final_price WHEN '340B ' THEN '340B price' WHEN 'other' THEN 'other price'
+        WHEN 'none ' THEN 'no agreement' END AS chain_final_price,
+    CAST(CASE WHEN ch.corrections > 0 AND ch.final_price = 'other' THEN 1 ELSE 0 END AS BIT)
+        AS rebilled,
     CASE WHEN lk.order_lines IS NULL THEN 'not in the order log'
          WHEN lk.order_lines_with_patient = 0 THEN 'logged without a patient'
          WHEN lk.order_lines_administered = 0 THEN 'logged to a patient, no administration found'
@@ -1160,11 +1230,14 @@ SELECT p.wholesaler, p.account_number, p.site AS account_site, p.covered_entity,
     lk.order_lines_administered, lk.order_lines_qualified, lk.order_lines_fpcc, lk.patients,
     lk.first_administration, lk.last_administration,
     p.source_file_id, p.line_number
-FROM pres.event_purchase AS p
+FROM c AS p
+INNER HASH JOIN ch
+    ON ch.wholesaler = p.wholesaler AND ch.account = p.account
+    AND ch.chain_ref = p.chain_ref
+    AND (ch.ndc = p.ndc OR (ch.ndc IS NULL AND p.ndc IS NULL))
 LEFT HASH JOIN lk
-    ON lk.wholesaler = p.wholesaler AND lk.account = TRY_CAST(p.account_number AS BIGINT)
-    AND lk.ref = {_PURCHASE_REF} AND lk.word = {_PURCHASE_WORD}
-WHERE p.site_type = 'clinic'
+    ON lk.wholesaler = p.wholesaler AND lk.account = p.account
+    AND lk.ref = p.log_ref AND lk.word = p.word
 """
 
 #: name -> (the objects that must exist before the view can be created, body)
