@@ -872,3 +872,25 @@ the end, one bullet per day or event, as before.
   will reach it. The unlinked lines include $3.87M of credits (648
   CuraScript lines, -$3.12M) that are not yet netted against their
   sales. 605 tests
+
+- **2026-12-07 (night): STD06489 is checked by clinic, and CuraScript's
+  early-2025 lines turn out to be corrections.** The developer: there
+  is no qualification list for STD06489; its accounts were ordered on
+  directly for Connecticut and never shipped from Nevada, so on an
+  STD06489 account `qualified_under_account_entity` is whether the drug
+  was given at the CT clinic (100 of 100 administered order lines on
+  Cardinal 2057229358). The developer also said the retired workbook
+  should hold 2025: it does (300 to 480 order lines a month), but only
+  18 on CuraScript 0120095824, and the wholesaler's own report says
+  why. Of that account's 1,289 lines in the first half of 2025, 500 are
+  sales in their own right ($771,402.72 at a 340B price, $1,995,031.23
+  at another price) and 789 are corrections of earlier invoices
+  (-$917,748.89 at 340B prices, +$2,047,473.18 at other prices: in
+  March and April 2025 CuraScript took back the 340B price on invoices
+  of 2024 with the reason "cust not elig for contract" and billed them
+  again at list). So most of the $4.49M is not drug ordered in 2025 and
+  the order log could never name it. Not yet built: netting a
+  correction onto its original invoice, and reading a line's price
+  from its agreement rather than from its account. The archive's other
+  order sheets (`FIRE MESA-PENDING (2)`, `DELIVERED`) end in July 2024
+  and are not loaded. 605 tests

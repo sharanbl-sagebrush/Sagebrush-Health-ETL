@@ -169,7 +169,11 @@ What the views decide, and nothing more:
     letters) was given that brand within 90 days of the arrival, or of the
     order when no arrival is written: the first such day is taken.
     ``qualified_under_account_entity`` is the qualification flag of the
-    entity that owns the account, on the day of that administration;
+    entity that owns the account, on the day of that administration. No
+    qualification list exists for STD06489, and its accounts were ordered
+    on directly for Connecticut, never shipped from Nevada (developer,
+    2026-12-07): on an STD06489 account the flag is whether the drug was
+    given at the CT clinic.
     ``fpcc_drug`` is set when the finance team's FPCC list claims that
     administration, in which case the drug was FPCC's and is not ours to
     reconcile. Nothing is paired line to line or allocated.
@@ -1098,7 +1102,9 @@ SELECT o.source_key, o.order_date, o.arrival_date, o.wholesaler, o.account_numbe
     CAST(c.std891132 AS BIT) AS qualified_std891132,
     CAST(c.std891281 AS BIT) AS qualified_std891281,
     CAST(CASE o.covered_entity WHEN 'STD891132' THEN c.std891132
-        WHEN 'STD891281' THEN c.std891281 END AS BIT) AS qualified_under_account_entity,
+        WHEN 'STD891281' THEN c.std891281
+        WHEN 'STD06489' THEN CASE WHEN c.clinic = 'CT' THEN 1 ELSE 0 END
+        END AS BIT) AS qualified_under_account_entity,
     o.source_file_id, o.line_number
 FROM o
 LEFT HASH JOIN inv AS i

@@ -120,6 +120,8 @@ class TestEventStatements:
         assert "BETWEEN 0 AND 90" in body
         # the entity that owns the account decides which qualification flag counts
         assert "CASE o.covered_entity WHEN 'STD891132' THEN c.std891132" in body
+        # STD06489 has no list: its accounts were ordered on for CT alone
+        assert "WHEN 'STD06489' THEN CASE WHEN c.clinic = 'CT' THEN 1 ELSE 0 END" in body
         # FPCC's drug is marked, not reconciled
         assert "CAST(c.fpcc AS BIT) AS fpcc_drug" in body
         # one row per order line: every join to it is a LEFT join
