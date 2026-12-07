@@ -1,0 +1,149 @@
+# Buy-and-bill order log - the workbook kept until February 2026
+#
+# Added 2026-12-07. `FIRE MESA LOGISTICS.xlsx` is the order log the
+# logistics team kept from March 2024 until a new workbook replaced it in
+# 2026 (logistics.buybill.orders, which says what the log is). Nobody
+# maintains it now; it is loaded once, for the orders of 2024 and 2025.
+#
+# Its `FIRE MESA-PENDING` sheet has the current log's columns and, to the
+# right of them, a block somebody pasted from wholesaler invoices in 2024
+# and 2025 (label name, NDC, invoice number, quantity, price, PO, invoice
+# date), filled on about one row in four. The sheet repeats the header
+# `NDC`; the second is the pasted block's. January and February 2026 are in
+# both workbooks (516 rows); a view that reads both takes them from the
+# current one.
+#
+# The other sheets are not read: `FPCC ` and `EXTRA STOCK` are earlier
+# copies of sheets the current workbook carries in full, `DELIVERED ` and
+# `FIRE MESA-PENDING (2)` are 2023 and 2024 lists for sites outside the
+# audit, and the rest are lookups and scratch.
+
+key: logistics.buybill.orders_archive
+name: Buy-and-bill order log - archive
+vendor: Sagebrush Health logistics
+group: Logistics
+catalog_names: ["FIRE MESA LOGISTICS"]
+lifecycle: discontinued
+expected_cadence_days: null
+
+filename_patterns:
+  - 'fire mesa logistics'
+
+natural_key: []
+notes: >
+  No natural key exists in the delivered columns. Tested 2026-12-07 on 5,617
+  rows: order number + product + patient repeats on 221 rows, adding account
+  and order date on 72, adding quantity and invoice on 29, and the ten
+  business columns together on 14. `Unique Row ID` is filled on 2,006 rows
+  and repeats on 17 of them. Identity is therefore every column plus the
+  occurrence number.
+
+on_new_column: warn
+on_missing_column: fail
+
+event_date: as_of
+coverage: as_of
+vanish: true
+as_of_source: xlsx_modified
+
+# `Account #` (the wholesaler account) and `Account` (the clinic) are one
+# name once punctuation is folded, so repeated headers are numbered and the
+# clinic is `Account (2)`: the second of the two, left to right.
+variants:
+  - name: order_log
+    description: >
+      The `FIRE MESA-PENDING` sheet of the retired workbook, header on the
+      first row.
+    detect:
+      require_all: ['Wholesaler', 'Order Date', 'Product Name', 'PATIENT NAME', 'Unique Row ID']
+    read:
+      sheet: "FIRE MESA-PENDING"
+      number_repeated_headers: true
+    columns:
+      - target: wholesaler
+        sources: ['Wholesaler']
+        type: text
+      - target: account_number
+        sources: ['Account #']
+        type: text
+        description: "The account as written: whole, without leading zeros, its last five digits, `FPCC`, or a remark."
+      - target: order_date
+        sources: ['Order Date']
+        type: date
+        date_formats: ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%m/%d/%Y']
+        on_error: "null"
+      - target: order_number
+        sources: ['Order #']
+        type: text
+      - target: clinic_name
+        sources: ['Account (2)']
+        type: text
+      - target: ship_to
+        sources: ['Ship to']
+        type: text
+      - target: product_name
+        sources: ['Product Name']
+        type: text
+      - target: ndc_text
+        sources: ['NDC']
+        type: text
+      - target: quantity
+        sources: ['Quantity']
+        type: decimal
+        on_error: "null"
+      - target: arrival
+        sources: ['Arrival']
+        type: text
+      - target: pharmacy_tracking
+        sources: ['OUT: Pharmacy Tracking #']
+        type: text
+      - target: delivered
+        sources: ['Delivered']
+        type: text
+      - target: invoice_number
+        sources: ['INVOICE']
+        type: text
+      - target: patient_name
+        sources: ['PATIENT NAME']
+        type: text
+        pii: direct
+      - target: hours_of_operation
+        sources: ['HOO']
+        type: text
+      - target: unique_row_id
+        sources: ['Unique Row ID']
+        type: text
+      - target: curascript_account
+        sources: ['CuraScript Account #']
+        type: text
+      - target: all_account_numbers
+        sources: ['All Account Numbers']
+        type: text
+      - target: pasted_label_name
+        sources: ['LABEL NAME']
+        type: text
+      - target: pasted_ndc
+        sources: ['NDC (2)']
+        type: text
+      - target: pasted_invoice_number
+        sources: ['INVOICE NUMBER']
+        type: text
+      - target: pasted_quantity
+        sources: ['QTY']
+        type: decimal
+        on_error: "null"
+      - target: pasted_total_price
+        sources: ['TOTAL PRICE']
+        type: currency
+        on_error: "null"
+      - target: pasted_unit_price
+        sources: ['PRICE /unit']
+        type: text
+      - target: pasted_po_number
+        sources: ['PO NUMBER']
+        type: text
+      - target: pasted_invoice_date
+        sources: ['Invoice Date']
+        type: date
+        date_formats: ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%m/%d/%Y']
+        on_error: "null"

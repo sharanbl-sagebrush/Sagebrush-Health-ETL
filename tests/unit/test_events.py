@@ -13,7 +13,7 @@ class TestEventStatements:
 
     def test_one_guarded_statement_per_view(self):
         statements = event_statements()
-        assert len(statements) == len(EVENT_VIEWS) == 8
+        assert len(statements) == len(EVENT_VIEWS) == 9
         for (name, (needs, _body)), sql in zip(EVENT_VIEWS.items(), statements, strict=True):
             assert sql.startswith("IF OBJECT_ID(")
             assert f"CREATE OR ALTER VIEW {name} AS" in sql
@@ -76,6 +76,43 @@ class TestEventStatements:
             "DATEFROMPARTS(YEAR(p.invoice_date), ((MONTH(p.invoice_date) - 1) / 3) * 3 + 1, 1)"
             in body
         )
+
+    def test_a_purchase_takes_the_account_row_in_force_on_its_invoice_date(self):
+        """Dr. Raj, 2026-12-07: STD06489 was paused on 2025-07-17 and the
+        clinics' accounts bought under another entity afterwards. An account
+        has one map row per period, both ends inclusive, an empty end open."""
+        _needs, body = EVENT_VIEWS["pres.event_purchase"]
+        join = body[body.index("LEFT JOIN pres.reference_entity_account_map AS m") :]
+        assert "(m.effective_from IS NULL OR p.invoice_date >= m.effective_from)" in join
+        assert "(m.effective_to IS NULL OR p.invoice_date <= m.effective_to)" in join
+
+    def test_the_order_log_is_one_list_from_two_workbooks(self):
+        """January and February 2026 are in both workbooks (516 rows); the
+        current one answers from 2026-01-01 and the archive before it. A row
+        of the archive with no order date is kept: nothing else holds it."""
+        needs, body = EVENT_VIEWS["pres.event_order"]
+        assert set(needs) == {
+            "pres.logistics_buybill_orders",
+            "pres.logistics_buybill_orders_archive",
+            "pres.reference_entity_account_map",
+        }
+        assert "WHERE a.order_date IS NULL OR a.order_date < '2026-01-01'" in body
+        # the current workbook is not filtered
+        assert body.count("WHERE") == 1
+
+    def test_an_order_names_its_wholesaler_and_account_as_the_purchases_do(self):
+        _needs, body = EVENT_VIEWS["pres.event_order"]
+        assert "WHEN 'CSD' THEN 'CuraScript'" in body
+        assert "WHEN 'CARDINAL' THEN 'Cardinal'" in body
+        # a remark in the account cell is no account; the text is kept beside it
+        assert "TRY_CAST(o.account_number AS BIGINT) AS acct" in body
+        assert "n.account_number AS account_as_written" in body
+        # the archive's five-digit CuraScript accounts are 01200xxxxx
+        assert "k.acct BETWEEN 10000 AND 99999 THEN 120000000 + k.acct" in body
+        # a patient is compared on the letters of the name, as everywhere else
+        assert "AS name_key" in body and "AS product_word" in body
+        # the entity is the account's on the order date
+        assert "(m.effective_from IS NULL OR n.order_date >= m.effective_from)" in body
 
     def test_a_missing_quarter_takes_the_nearest_and_says_so(self):
         """Developer, 2026-12-04. The nearest quarter that lists the NDC, the

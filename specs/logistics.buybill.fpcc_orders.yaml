@@ -1,0 +1,113 @@
+# FPCC order log - drug FPCC supplied for a named patient
+#
+# Added 2026-12-07. Sheets `FPCC 2025` and `FPCC 2026` of the logistics
+# team's workbook (logistics.buybill.orders says what the workbook is): one
+# row per product FPCC sent for a patient, with the order date, the clinic,
+# the packages, the arrival, the date the patient was qualified and the
+# date of the infusion it was meant for. FPCC buys this drug itself, so no
+# invoice of ours answers it; the sheet is what says an administration was
+# FPCC's and not clinic stock.
+#
+# Both sheets are read and each row says which it came from. The 2026 sheet
+# has no `Order #` and no `Ship to`; the 2025 sheet has no patient or
+# encounter number. `QUALIFIED` and `INFUSION` are dates on most rows and a
+# remark on a few (`NO INFUS SCHD`); a cell that does not parse is null in
+# `typed` and whole in `landed`. `Arrival` is kept as text for its remarks.
+#
+# The retired workbook's `FPCC ` sheet is an earlier copy of `FPCC 2025`
+# (1,191 rows against 1,312) and is not loaded.
+
+key: logistics.buybill.fpcc_orders
+name: FPCC order log
+vendor: Sagebrush Health logistics
+group: Logistics
+catalog_names: ["2026 - Logistics"]
+lifecycle: active
+expected_cadence_days: null
+
+filename_patterns:
+  - '^\d{4} - logistics'
+
+natural_key: []
+notes: >
+  No natural key exists in the delivered columns. The sheets are hand-kept
+  lists with no line identifier; the order number is filled on fewer than
+  half the rows of 2025 and absent in 2026, and patient + product + order
+  date repeats when an order of several packages is entered line by line.
+  Identity is every column plus the occurrence number.
+
+on_new_column: warn
+on_missing_column: warn
+
+event_date: as_of
+coverage: as_of
+vanish: true
+
+variants:
+  - name: fpcc_orders
+    description: >
+      The `FPCC <year>` sheets, header on the first row.
+    detect:
+      require_all: ['Order Date', 'Product Name', 'PATIENT NAME', 'QUALIFIED', 'INFUSION']
+    read:
+      sheet_pattern: '^FPCC \d{4}\s*$'
+      sheet_name_column: sheet_name
+      number_repeated_headers: true
+    columns:
+      - target: sheet_name
+        type: text
+      - target: account_number
+        sources: ['Account #']
+        type: text
+        description: "`FPCC` on every row."
+      - target: order_date
+        sources: ['Order Date']
+        type: date
+        date_formats: ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%m/%d/%Y']
+        on_error: "null"
+      - target: order_number
+        sources: ['Order #']
+        type: text
+      - target: clinic_name
+        sources: ['Account (2)']
+        type: text
+      - target: product_name
+        sources: ['Product Name']
+        type: text
+      - target: quantity
+        sources: ['Quantity']
+        type: decimal
+        on_error: "null"
+      - target: arrival
+        sources: ['Arrival']
+        type: text
+      - target: pharmacy_tracking
+        sources: ['OUT: Pharmacy Tracking #']
+        type: text
+      - target: delivered
+        sources: ['Delivered']
+        type: text
+      - target: invoice_number
+        sources: ['INVOICE']
+        type: text
+      - target: patient_name
+        sources: ['PATIENT NAME']
+        type: text
+        pii: direct
+      - target: qualified_date
+        sources: ['QUALIFIED']
+        type: date
+        date_formats: ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%m/%d/%Y']
+        on_error: "null"
+      - target: infusion_date
+        sources: ['INFUSION']
+        type: date
+        date_formats: ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%m/%d/%Y']
+        on_error: "null"
+      - target: patient_number
+        sources: ['Patient ID #']
+        type: text
+        pii: join_key
+      - target: encounter_number
+        sources: ['ENCOUNTER #']
+        type: text

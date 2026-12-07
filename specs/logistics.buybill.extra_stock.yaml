@@ -1,0 +1,121 @@
+# Buy-and-bill extra stock - drug on the shelf that no patient order took
+#
+# Added 2026-12-07. Sheet `Extra Stock` of the logistics team's workbook
+# (logistics.buybill.orders says what the workbook is): one row per product
+# that arrived and was not used by the patient it was ordered for, or was
+# ordered for nobody, with the account, the arrival date, the packages
+# received and how many of them have been used since. It is what explains a
+# purchase that no administration answers: the reconciliation sets units
+# bought against units logged to patients plus units here.
+#
+# One title row sits above the header. The sheet's first column, the
+# wholesaler, has no header; a column with no name is an export artifact to
+# the reader and is not loaded, so the wholesaler of a row is read from its
+# account number. Dates, quantities and lots are typed by hand and hold
+# remarks (`UNKOWN`) on some rows; the lot and the expiration are kept as
+# text for that reason.
+#
+# The retired workbook's `EXTRA STOCK` sheet is an earlier copy of this one
+# (138 rows against 157) and is not loaded.
+
+key: logistics.buybill.extra_stock
+name: Buy-and-bill extra stock
+vendor: Sagebrush Health logistics
+group: Logistics
+catalog_names: ["2026 - Logistics"]
+lifecycle: active
+expected_cadence_days: null
+
+filename_patterns:
+  - '^\d{4} - logistics'
+
+natural_key: []
+notes: >
+  No natural key exists in the delivered columns. The sheet is a hand-kept
+  list of 157 rows with no line identifier; the PO number is missing on 13
+  rows and repeats where one order left several products over, and NDC and
+  lot are missing on a fifth and more of the rows. Identity is every column
+  plus the occurrence number.
+
+on_new_column: warn
+on_missing_column: fail
+# The sheet has blank lines between its blocks (5 of 162 lines on
+# 2026-12-07), each of which quarantines as an empty row. On a sheet this
+# short a few more would pass the default 5% and hold the file.
+max_quarantine_rate: 0.15
+
+event_date: as_of
+coverage: as_of
+vanish: true
+
+variants:
+  - name: extra_stock
+    description: >
+      The `Extra Stock` sheet, header on the second row.
+    detect:
+      require_all: ['Account #', 'Arrival Date', 'Product Name', 'Quantity Used']
+    read:
+      sheet: "Extra Stock"
+      header_marker: "Quantity Used"
+    columns:
+      - target: account_number
+        sources: ['Account #']
+        type: text
+      - target: arrival_date
+        sources: ['Arrival Date']
+        type: date
+        date_formats: ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%m/%d/%Y']
+        on_error: "null"
+      - target: po_number
+        sources: ['PO #']
+        type: text
+      - target: product_name
+        sources: ['Product Name']
+        type: text
+      - target: quantity
+        sources: ['Quantity']
+        type: decimal
+        on_error: "null"
+        description: "Packages received."
+      - target: quantity_used
+        sources: ['Quantity Used']
+        type: decimal
+        on_error: "null"
+        description: "Packages since given to a patient."
+      - target: ndc_text
+        sources: ['NDC']
+        type: text
+      - target: sb_notes
+        sources: ['SB Notes']
+        type: text
+        pii: direct
+        max_length: 4000
+        description: "Free text; may name the patient the stock went to."
+      - target: pipeline_notes
+        sources: ['Pipeline Notes']
+        type: text
+        pii: direct
+        max_length: 4000
+      - target: cardinal_serial_number
+        sources: ['Serial Number (Cardinal)']
+        type: text
+      - target: expiration
+        sources: ['Expiration Date']
+        type: text
+      - target: lot
+        sources: ['LOT']
+        type: text
+      - target: vendor_notes
+        sources: ['Notes']
+        type: text
+        pii: direct
+        max_length: 4000
+      - target: date_received
+        sources: ['Date Received']
+        type: text
+      - target: date_shipped
+        sources: ['Date Shipped']
+        type: text
+      - target: return_confirmation
+        sources: ['Return Confirmation #']
+        type: text

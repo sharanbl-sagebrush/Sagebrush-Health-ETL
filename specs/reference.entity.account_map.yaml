@@ -22,9 +22,16 @@ expected_cadence_days: null
 filename_patterns:
   - "sbh_entity_mapping"
 
-# One row per account at one wholesaler. Account numbers are kept as the
-# wholesaler prints them (ABC and CuraScript with leading zeros).
-natural_key: [wholesaler, account_number]
+# One row per account at one wholesaler and, where the covered entity an
+# account bought for changed, one row per period (2026-12-07: STD06489 was
+# paused on 2025-07-17 and its clinics' drug was bought under another entity
+# from then on, Dr. Raj). `effective_from` and `effective_to` are both
+# inclusive and compared with the invoice date; an empty one is open on that
+# side, so a row with neither is the account for all time. Two rows of one
+# account must not overlap: a purchase in the overlap would count twice.
+# Account numbers are kept as the wholesaler prints them (ABC and CuraScript
+# with leading zeros).
+natural_key: [wholesaler, account_number, effective_from]
 on_new_column: warn
 on_missing_column: fail
 # A snapshot: the workbook is the whole map as of the day it was saved, and
@@ -86,6 +93,18 @@ variants:
         sources: ["program"]
         type: text
         description: 340B, WAC or not stated.
+      - target: effective_from
+        sources: ["effective_from"]
+        type: date
+        date_formats: ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%m/%d/%Y']
+        description: >
+          First invoice date the row answers for. Empty: from the start.
+      - target: effective_to
+        sources: ["effective_to"]
+        type: date
+        date_formats: ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%m/%d/%Y']
+        description: >
+          Last invoice date the row answers for. Empty: still in force.
       - target: purchases_in_period
         sources: ["purchases 2025-01-01 to 2026-10-20"]
         type: decimal

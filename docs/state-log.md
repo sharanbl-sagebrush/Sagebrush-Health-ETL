@@ -787,3 +787,43 @@ the end, one bullet per day or event, as before.
   billing unit (line amount over line units), never the line's whole
   amount, so a vial shared by several patients is charged to each for
   what each received
+- 2026-12-07, **the order log and a dated account map, built and not yet
+  in the database**. Dr. Raj (through the developer): STD06489 was paused
+  about 2025-07-17; its clinics' drug was then bought under STD891132
+  until April 2026, and from mid-April 2026 some drugs stayed on the
+  STD891132 account and the rest moved to the CuraScript account under
+  STD891281; the logistics team's order sheet says, patient by patient,
+  where each drug was sourced. That sheet is two workbooks (`2026 -
+  Logistics.xlsx`, live on the 340B Compliance SharePoint site, and the
+  retired `FIRE MESA LOGISTICS.xlsx`), not weekly tabs: one list of
+  order lines with wholesaler, account, order date, clinic, product,
+  packages, arrival, invoice number and patient. Four specs, each
+  loading in a dry run: `logistics.buybill.orders` (4,302 rows),
+  `logistics.buybill.orders_archive` (5,620),
+  `logistics.buybill.extra_stock` (157, with 5 blank lines quarantined)
+  and `logistics.buybill.fpcc_orders` (1,635 from two sheets). All
+  keyless; the candidates tested are in each spec's notes. `Account #`
+  and `Account` fold to one header name, so the specs number repeated
+  headers and read the clinic as `Account (2)`. Read-only probes of the
+  files against the database: 6,359 of 9,403 order lines match an
+  administration (patient name and first word of the drug, next
+  administration within 90 days of the order); the log's invoice number
+  is in our purchases for about 98% of ABC 0100583154 lines; for
+  CuraScript the log's number is the wholesaler's order number, not its
+  invoice number. ABC prints account 0100583154 as `BATTLEBORN HEALTH
+  CARE-FLR STK 340B` while the map has it under STD06489 + STD891281;
+  Dr. Raj named Cardinal for the STD891132 drugs, the log shows them on
+  that ABC account, and he has been asked which it is. The account map
+  gains `effective_from` and `effective_to` and its key gains
+  `effective_from`; a purchase takes the row in force on its invoice
+  date. No corrected workbook exists yet: its rows wait for Dr. Raj's
+  answer. `pres.event_order` stacks the two logs (the archive before
+  2026-01-01, the current workbook from then on) and gives each line
+  its account's entity. The acquire step can take one snapshot a day of
+  a SharePoint workbook through Microsoft Graph
+  (`acquire/sharepoint.py`): GET requests only, after 06:00 UTC, once a
+  day and only when the file changed, kept under
+  `mirror/sharepoint/MMDDYYYY/`. The developer granted the acquire
+  job's identity `Sites.Selected` and the role `read` on that one site
+  the same day. The Graph calls are tested against a fake and have not
+  yet run against the real site. 601 tests

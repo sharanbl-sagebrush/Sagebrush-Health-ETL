@@ -1,0 +1,134 @@
+# Buy-and-bill order log - the current workbook
+#
+# Added 2026-12-07. The logistics team keeps one workbook of every drug
+# ordered for the clinics (`2026 - Logistics.xlsx`, a live sheet on the 340B
+# Compliance SharePoint site). Sheet `FIRE MESA-PENDING` is the log itself:
+# one row per order line, with the wholesaler and the account it was ordered
+# on, the order date and number, the clinic, the product, the number of
+# packages, the arrival date, the wholesaler's invoice number and the
+# patient the drug was ordered for. It is the only place that says which
+# account, and so which covered entity, bought the drug one patient
+# received (Dr. Raj, 2026-12-07: "it tells you where the drug was sourced
+# from").
+#
+# The sheet is typed by hand. A cell that should hold a date or a number
+# sometimes holds a remark (`UNKOWN`, `EXTRA STOCK`, `EMAILED JUSTIN`); such
+# a cell is null in `typed` and whole in `landed`. `Arrival` is kept as text
+# because its remarks say something (`EXTRA STOCK`: no patient took it).
+# For CuraScript the `INVOICE` column holds the wholesaler's order number,
+# not its invoice number (118 of 151 distinct numbers on account 0120095824
+# are order numbers in the CuraScript report, none is an invoice number).
+#
+# The workbook is live: every pull is a snapshot of the whole sheet, a row
+# somebody edits is a new row and the old one is retired, with its dates.
+#
+# The same workbook's `Extra Stock` sheet is logistics.buybill.extra_stock
+# and its `FPCC` sheets are logistics.buybill.fpcc_orders. The workbook the
+# team kept until February 2026 is logistics.buybill.orders_archive.
+
+key: logistics.buybill.orders
+name: Buy-and-bill order log
+vendor: Sagebrush Health logistics
+group: Logistics
+catalog_names: ["2026 - Logistics"]
+lifecycle: active
+# Pulled from SharePoint; no alert on silence until the pull has run a while.
+expected_cadence_days: null
+
+filename_patterns:
+  - '^\d{4} - logistics'
+
+natural_key: []
+notes: >
+  No natural key exists in the delivered columns. The sheet is a hand-kept
+  list with no line identifier. Tested 2026-12-07 on 4,302 rows: order number
+  + product + patient repeats on 16 rows, adding account and order date on
+  15, adding quantity and invoice on 10, and the ten business columns
+  together on 8 (an order of several packages entered as several identical
+  lines). `PATIENT #` and `ENCOUNTER #` are filled on one row in nine.
+  Identity is therefore every column plus the occurrence number.
+
+on_new_column: warn
+on_missing_column: fail
+
+event_date: as_of
+coverage: as_of
+vanish: true
+
+# `Account #` (the wholesaler account) and `Account` (the clinic) are one
+# name once punctuation is folded, so repeated headers are numbered and the
+# clinic is `Account (2)`: the second of the two, left to right.
+variants:
+  - name: order_log
+    description: >
+      The `FIRE MESA-PENDING` sheet of the current workbook, header on the
+      first row.
+    detect:
+      require_all: ['Wholesaler', 'Order Date', 'Product Name', 'PATIENT NAME', 'ENCOUNTER #']
+      require_none: ['Unique Row ID']
+    read:
+      sheet: "FIRE MESA-PENDING"
+      number_repeated_headers: true
+    columns:
+      - target: wholesaler
+        sources: ['Wholesaler']
+        type: text
+        description: "`CSD` (CuraScript), `ABC`, `CARDINAL`, or a remark."
+      - target: account_number
+        sources: ['Account #']
+        type: text
+        description: "The wholesaler account the line was ordered on, without leading zeros; a remark where it is not known."
+      - target: order_date
+        sources: ['Order Date']
+        type: date
+        date_formats: ['%Y-%m-%d', '%Y-%m-%d %H:%M:%S', '%m/%d/%Y']
+        on_error: "null"
+      - target: order_number
+        sources: ['Order #']
+        type: text
+        description: "The purchase order the team raised."
+      - target: clinic_name
+        sources: ['Account (2)']
+        type: text
+        description: "The clinic the drug was ordered for, as the team writes it."
+      - target: ship_to
+        sources: ['Ship to']
+        type: text
+      - target: product_name
+        sources: ['Product Name']
+        type: text
+      - target: ndc_text
+        sources: ['NDC']
+        type: text
+        description: "Rarely filled, and not always an NDC."
+      - target: quantity
+        sources: ['Quantity']
+        type: decimal
+        on_error: "null"
+        description: "Packages ordered."
+      - target: arrival
+        sources: ['Arrival']
+        type: text
+        description: "The arrival date, or a remark (`EXTRA STOCK`)."
+      - target: pharmacy_tracking
+        sources: ['OUT: Pharmacy Tracking #']
+        type: text
+      - target: delivered
+        sources: ['Delivered']
+        type: text
+      - target: invoice_number
+        sources: ['INVOICE']
+        type: text
+        description: "The wholesaler's invoice number; for CuraScript its order number."
+      - target: patient_name
+        sources: ['PATIENT NAME']
+        type: text
+        pii: direct
+        description: "Last name, first name."
+      - target: patient_number
+        sources: ['PATIENT #']
+        type: text
+        pii: join_key
+      - target: encounter_number
+        sources: ['ENCOUNTER #']
+        type: text

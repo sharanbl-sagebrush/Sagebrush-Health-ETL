@@ -81,6 +81,11 @@ ENVVARS=(
   SBH_BLOB_EXTRA_CONTAINER="$EXTRA_CONTAINER"
   SBH_BLOB_EXTRA_PREFIXES="ETL_Files/Rosemont/processed;ETL_Files/RosemontLv/processed"
   SBH_BLOB_EXTRA_EXCLUDE="ETL_Files/Rosemont/processed/2024-07.db_Rosemont_08082024.xlsx"
+  # The logistics team's live order log. Read only, through Microsoft Graph
+  # (Sites.Selected, role read on this one site); one snapshot a day, after
+  # 06:00 UTC.
+  SBH_SHAREPOINT_SITE="sagebrushhealth.sharepoint.com:/sites/340BCompliance"
+  SBH_SHAREPOINT_FILES="2026 - Logistics.xlsx"
   SBH_LANDING_ROOT=/tmp/landing
   SBH_SMTP_HOST=smtp.office365.com
   SBH_SMTP_PORT=587

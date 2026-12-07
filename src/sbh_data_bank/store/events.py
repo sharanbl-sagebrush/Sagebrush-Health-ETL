@@ -211,7 +211,10 @@ WHERE q.pick = 1
 """
 
 # An account number is compared as a number: ABC and CuraScript print leading
-# zeros in one report and not in another.
+# zeros in one report and not in another. An account whose covered entity
+# changed has one map row per period, and a line takes the row in force on its
+# invoice date (both ends inclusive, an empty end open); a line with no
+# invoice date matches only a row with no dates.
 #
 # The conversion picks one crosswalk quarter per (invoice quarter, NDC), not
 # per line: a few thousand pairs against eight quarters, and the lines then
@@ -299,6 +302,8 @@ LEFT HASH JOIN x
 LEFT JOIN {_ACCOUNT_MAP} AS m
     ON m.wholesaler = p.wholesaler
     AND TRY_CAST(m.account_number AS BIGINT) = TRY_CAST(p.account_number AS BIGINT)
+    AND (m.effective_from IS NULL OR p.invoice_date >= m.effective_from)
+    AND (m.effective_to IS NULL OR p.invoice_date <= m.effective_to)
 """
 
 # Each administrator names the entity its own way, and the location map has a
@@ -829,6 +834,78 @@ LEFT HASH JOIN ath
     ON ath.dob = a.patient_dob AND ath.name_key = {_name_key("a.patient_name")}
 """
 
+_ORDERS = "pres.logistics_buybill_orders"
+_ORDERS_ARCHIVE = "pres.logistics_buybill_orders_archive"
+
+#: The first order date the current workbook answers for. January and
+#: February 2026 are in both workbooks; from this date the archive is not read.
+_ORDER_LOG_HANDOVER = "2026-01-01"
+
+
+def _first_word(expr: str) -> str:
+    """The leading run of letters of a product name, upper case: the brand as
+    the team types it (``ORENCIA 250MG`` and ``Orencia`` compare equal)."""
+    return f"UPPER(LEFT(LTRIM({expr}), PATINDEX('%[^A-Za-z]%', LTRIM({expr}) + ' ') - 1))"
+
+
+# The logistics team's order log, both workbooks as one list. The wholesaler
+# is spelled as the purchases spell it, and the account is the number alone:
+# the archive sometimes gives a CuraScript account by its last five digits
+# (95824 for 0120095824). A cell that holds a remark instead of an account or
+# an arrival date leaves that column empty; the text stays in the `_as_written`
+# column beside it. For CuraScript the log's invoice number is the wholesaler's
+# order number, so `invoice_number` is compared with one or the other
+# according to the wholesaler. The covered entity is the account's on the
+# order date, from the same map the purchases use.
+_ORDER = f"""
+WITH o AS (
+    SELECT 'logistics.buybill.orders' AS source_key, n.wholesaler, n.account_number,
+        n.order_date, n.order_number, n.clinic_name, n.product_name, n.quantity, n.arrival,
+        n.invoice_number, n.patient_name, n.patient_number, n.encounter_number,
+        n.source_file_id, n.line_number
+    FROM {_ORDERS} AS n
+    UNION ALL
+    SELECT 'logistics.buybill.orders_archive', a.wholesaler, a.account_number,
+        a.order_date, a.order_number, a.clinic_name, a.product_name, a.quantity, a.arrival,
+        a.invoice_number, a.patient_name, CAST(NULL AS NVARCHAR(1000)),
+        CAST(NULL AS NVARCHAR(1000)), a.source_file_id, a.line_number
+    FROM {_ORDERS_ARCHIVE} AS a
+    WHERE a.order_date IS NULL OR a.order_date < '{_ORDER_LOG_HANDOVER}'
+),
+k AS (
+    SELECT o.*, UPPER(LTRIM(RTRIM(o.wholesaler))) AS w,
+        TRY_CAST(o.account_number AS BIGINT) AS acct
+    FROM o
+),
+n AS (
+    SELECT k.*,
+        CASE k.w WHEN 'CSD' THEN 'CuraScript' WHEN 'ABC' THEN 'ABC'
+            WHEN 'CARDINAL' THEN 'Cardinal' END AS wholesaler_name,
+        CASE WHEN k.w = 'CSD' AND k.acct BETWEEN 10000 AND 99999 THEN 120000000 + k.acct
+             ELSE k.acct END AS account
+    FROM k
+)
+SELECT n.source_key, n.order_date, n.wholesaler_name AS wholesaler,
+    n.wholesaler AS wholesaler_as_written,
+    n.account AS account_number, n.account_number AS account_as_written,
+    n.order_number, n.clinic_name, n.product_name,
+    {_first_word("n.product_name")} AS product_word,
+    n.quantity,
+    COALESCE(TRY_CONVERT(DATE, n.arrival, 120), TRY_CONVERT(DATE, n.arrival, 101)) AS arrival_date,
+    n.arrival AS arrival_as_written,
+    NULLIF(LTRIM(RTRIM(n.invoice_number)), '') AS invoice_number,
+    n.patient_name, {_name_key("n.patient_name")} AS name_key,
+    n.patient_number, n.encounter_number,
+    m.site_type, m.site, m.covered_entity, m.program,
+    n.source_file_id, n.line_number
+FROM n
+LEFT JOIN {_ACCOUNT_MAP} AS m
+    ON m.wholesaler = n.wholesaler_name
+    AND TRY_CAST(m.account_number AS BIGINT) = n.account
+    AND (m.effective_from IS NULL OR n.order_date >= m.effective_from)
+    AND (m.effective_to IS NULL OR n.order_date <= m.effective_to)
+"""
+
 #: name -> (the objects that must exist before the view can be created, body)
 EVENT_VIEWS: dict[str, tuple[tuple[str, ...], str]] = {
     # Before the purchases, which read it.
@@ -858,6 +935,7 @@ EVENT_VIEWS: dict[str, tuple[tuple[str, ...], str]] = {
         ),
         _CLAIM,
     ),
+    "pres.event_order": ((_ORDERS, _ORDERS_ARCHIVE, _ACCOUNT_MAP), _ORDER),
     # Before the administrations, which read it.
     _FPCC_MATCH: (
         (
