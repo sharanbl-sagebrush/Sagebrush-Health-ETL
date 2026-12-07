@@ -124,7 +124,21 @@ class TestEventStatements:
         assert "CAST(c.fpcc AS BIT) AS fpcc_drug" in body
         # one row per order line: every join to it is a LEFT join
         final = body[body.rindex("FROM o") :]
-        assert final.count("LEFT HASH JOIN") == 4 and "INNER" not in final
+        assert final.count("LEFT HASH JOIN") == 5 and "INNER" not in final
+
+    def test_an_order_line_without_a_usable_number_takes_a_near_invoice(self):
+        """All but 17 of the 4,767 lines linked by number were invoiced within
+        three days of the order (2026-12-07). The second link is that window
+        on the same account and brand, and never an invoice some order line
+        already names by number."""
+        _needs, body = EVENT_VIEWS["pres.recon_order_link"]
+        assert "AND DATEADD(DAY, 3, o.order_date)" in body
+        assert "WHERE t.ref IS NULL AND i.invoice_quantity > 0" in body
+        # the number wins over the date, and the choice is counted
+        assert body.index("THEN 'invoice found'") < body.index(
+            "THEN 'invoice by account, brand and date'"
+        )
+        assert "n.candidates END AS invoices_near_the_order" in body
 
     def test_a_clinic_invoice_line_says_what_the_log_made_of_it(self):
         names = list(EVENT_VIEWS)
@@ -135,8 +149,9 @@ class TestEventStatements:
         # every clinic line is kept, in the log or not
         assert "LEFT HASH JOIN lk" in body and "WHERE p.site_type = 'clinic'" in body
         assert "'not in the order log'" in body
-        # only a number found on the same account and brand counts as logged
-        assert "WHERE k.invoice_match = 'invoice found'" in body
+        # an order line counts when it reached an invoice, and the line says how
+        assert "WHERE k.matched_ref IS NOT NULL" in body
+        assert "AS linked_by" in body
 
     def test_a_curascript_purchase_carries_its_order_number(self):
         _needs, body = EVENT_VIEWS["pres.event_purchase"]

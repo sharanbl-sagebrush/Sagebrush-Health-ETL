@@ -856,3 +856,19 @@ the end, one bullet per day or event, as before.
   clinic purchases to 2026-10-20, $6.92M is on an invoice the log
   names; the first half of 2025 is the gap (CuraScript: none of
   $4.49M, the log of that time carries no order numbers). 604 tests
+
+- **2026-12-07 (evening): an order line without a usable number takes
+  the invoice dated just after it.** Of the 4,767 lines linked by
+  number, all but 17 were invoiced within three days of the order, so
+  a line whose number is missing or not found takes the first invoice
+  of the same account and brand dated in those three days, never one
+  another order line names by number. It adds $1,557,440.15: of the
+  $14.94M of 340B clinic purchases to 2026-10-20, $8.48M is now on an
+  invoice the log reaches ($6.92M by number). 2,112 order lines link
+  this way, 641 of them with more than one invoice to choose from
+  (`invoices_near_the_order`). What is left is $6.47M, of which
+  CuraScript 0120095824 in the first half of 2025 is $4.33M: the log
+  has 18 CuraScript 340B order lines for those six months, so no link
+  will reach it. The unlinked lines include $3.87M of credits (648
+  CuraScript lines, -$3.12M) that are not yet netted against their
+  sales. 605 tests

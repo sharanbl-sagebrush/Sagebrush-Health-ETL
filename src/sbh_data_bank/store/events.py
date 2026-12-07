@@ -159,7 +159,12 @@ What the views decide, and nothing more:
     and wholesaler each patient's drug was bought on). ``invoice_match``
     says whether the number the team wrote is on the wholesaler's report
     for the same account and brand (the invoice number; at CuraScript the
-    order number), and the invoice columns are those lines summed.
+    order number), and the invoice columns are those lines summed. A line
+    whose number is missing or not found takes the first invoice of the
+    same account and brand dated within three days after the order, when
+    no order line names that invoice by number (``invoice by account,
+    brand and date``; ``invoices_near_the_order`` says how many there were
+    to choose from, so anything above 1 is a choice and not a finding).
     ``administration_match`` says whether the patient on the line (name
     letters) was given that brand within 90 days of the arrival, or of the
     order when no arrival is written: the first such day is taken.
@@ -934,6 +939,11 @@ LEFT JOIN {_ACCOUNT_MAP} AS m
 
 _ORDER_LINK = "pres.recon_order_link"
 
+#: How long after the order its invoice may be dated when the log gives no
+#: usable number. Of the 4,767 lines linked by number on 2026-12-07, all but
+#: 17 were invoiced within three days of the order.
+_INVOICED_WITHIN_DAYS = 3
+
 #: How long after it arrived (or was ordered) a logged drug may be given and
 #: still be the drug of that order line.
 _GIVEN_WITHIN_DAYS = 90
@@ -990,6 +1000,35 @@ inv AS (
 seen AS (
     SELECT DISTINCT l.wholesaler, l.ref FROM pl AS l WHERE l.ref <> ''
 ),
+named AS (
+    SELECT DISTINCT i.wholesaler, i.account, i.ref, i.word
+    FROM o
+    INNER HASH JOIN inv AS i
+        ON i.wholesaler = o.wholesaler AND i.account = o.account_number
+        AND i.ref = o.ref AND i.word = o.word
+),
+free AS (
+    SELECT i.*
+    FROM inv AS i
+    LEFT HASH JOIN named AS t
+        ON t.wholesaler = i.wholesaler AND t.account = i.account
+        AND t.ref = i.ref AND t.word = i.word
+    WHERE t.ref IS NULL AND i.invoice_quantity > 0 AND i.invoice_date IS NOT NULL
+),
+near AS (
+    SELECT o.source_file_id, o.line_number, f.ref, f.invoice_number, f.invoice_date,
+        f.invoice_lines, f.invoice_quantity, f.invoice_amount, f.invoice_billing_units,
+        f.invoice_ndc, f.invoice_hcpcs_code,
+        COUNT(*) OVER (PARTITION BY o.source_file_id, o.line_number) AS candidates,
+        ROW_NUMBER() OVER (
+            PARTITION BY o.source_file_id, o.line_number
+            ORDER BY f.invoice_date, f.ref) AS pick
+    FROM o
+    INNER HASH JOIN free AS f
+        ON f.wholesaler = o.wholesaler AND f.account = o.account_number AND f.word = o.word
+    WHERE f.invoice_date BETWEEN o.order_date
+        AND DATEADD(DAY, {_INVOICED_WITHIN_DAYS}, o.order_date)
+),
 adm AS (
     SELECT CAST({_name_key("a.patient_name")} AS VARCHAR(200)) AS patient_key,
         CAST({_first_word("a.drug_name")} AS VARCHAR(100)) AS word,
@@ -1029,12 +1068,21 @@ SELECT o.source_key, o.order_date, o.arrival_date, o.wholesaler, o.account_numbe
     o.order_number, o.clinic_name, o.product_name, o.product_word, o.quantity,
     o.invoice_number AS invoice_as_written, o.ref AS invoice_ref,
     CASE WHEN o.wholesaler IS NULL THEN 'wholesaler not recognised'
-         WHEN o.ref IS NULL OR o.ref = '' THEN 'no invoice number on the line'
          WHEN i.ref IS NOT NULL THEN 'invoice found'
+         WHEN n.ref IS NOT NULL THEN 'invoice by account, brand and date'
+         WHEN o.ref IS NULL OR o.ref = '' THEN 'no invoice number on the line'
          WHEN s.ref IS NOT NULL THEN 'number found, another account or drug'
          ELSE 'number not on the wholesaler report' END AS invoice_match,
-    i.invoice_number, i.invoice_date, i.invoice_lines, i.invoice_quantity, i.invoice_amount,
-    i.invoice_billing_units, i.invoice_ndc, i.invoice_hcpcs_code,
+    CASE WHEN i.ref IS NULL THEN n.candidates END AS invoices_near_the_order,
+    COALESCE(i.ref, n.ref) AS matched_ref,
+    COALESCE(i.invoice_number, n.invoice_number) AS invoice_number,
+    COALESCE(i.invoice_date, n.invoice_date) AS invoice_date,
+    COALESCE(i.invoice_lines, n.invoice_lines) AS invoice_lines,
+    COALESCE(i.invoice_quantity, n.invoice_quantity) AS invoice_quantity,
+    COALESCE(i.invoice_amount, n.invoice_amount) AS invoice_amount,
+    COALESCE(i.invoice_billing_units, n.invoice_billing_units) AS invoice_billing_units,
+    COALESCE(i.invoice_ndc, n.invoice_ndc) AS invoice_ndc,
+    COALESCE(i.invoice_hcpcs_code, n.invoice_hcpcs_code) AS invoice_hcpcs_code,
     o.patient_name, o.patient_number, o.encounter_number,
     CASE WHEN o.patient_key IS NULL OR o.patient_key = '' THEN 'no patient on the line'
          WHEN c.line_number IS NOT NULL THEN 'administered'
@@ -1056,6 +1104,8 @@ FROM o
 LEFT HASH JOIN inv AS i
     ON i.wholesaler = o.wholesaler AND i.account = o.account_number
     AND i.ref = o.ref AND i.word = o.word
+LEFT HASH JOIN near AS n
+    ON n.source_file_id = o.source_file_id AND n.line_number = o.line_number AND n.pick = 1
 LEFT HASH JOIN seen AS s
     ON s.wholesaler = o.wholesaler AND s.ref = o.ref
 LEFT HASH JOIN hit AS h
@@ -1071,7 +1121,9 @@ LEFT HASH JOIN cand AS c
 _PURCHASE_ORDER = f"""
 WITH lk AS (
     SELECT CAST(k.wholesaler AS VARCHAR(20)) AS wholesaler, k.account_number AS account,
-        k.invoice_ref AS ref, CAST(k.product_word AS VARCHAR(100)) AS word,
+        k.matched_ref AS ref, CAST(k.product_word AS VARCHAR(100)) AS word,
+        MIN(CASE WHEN k.invoice_match = 'invoice found' THEN 'number'
+            ELSE 'account, brand and date' END) AS linked_by,
         COUNT(*) AS order_lines, SUM(k.quantity) AS ordered_quantity,
         SUM(CASE WHEN k.administration_match <> 'no patient on the line' THEN 1 ELSE 0 END)
             AS order_lines_with_patient,
@@ -1084,8 +1136,8 @@ WITH lk AS (
         MIN(k.administration_date) AS first_administration,
         MAX(k.administration_date) AS last_administration
     FROM {_ORDER_LINK} AS k
-    WHERE k.invoice_match = 'invoice found'
-    GROUP BY k.wholesaler, k.account_number, k.invoice_ref, k.product_word
+    WHERE k.matched_ref IS NOT NULL
+    GROUP BY k.wholesaler, k.account_number, k.matched_ref, k.product_word
 )
 SELECT p.wholesaler, p.account_number, p.site AS account_site, p.covered_entity, p.program,
     p.invoice_date, p.invoice_number, p.order_number, p.ndc, p.item_description, p.hcpcs_code,
@@ -1098,7 +1150,7 @@ SELECT p.wholesaler, p.account_number, p.site AS account_site, p.covered_entity,
          WHEN lk.order_lines_qualified < lk.order_lines_administered
              THEN 'administered, a patient not qualified under the account''s entity'
          ELSE 'administered to qualified patients' END AS log_match,
-    lk.order_lines, lk.ordered_quantity, lk.order_lines_with_patient,
+    lk.linked_by, lk.order_lines, lk.ordered_quantity, lk.order_lines_with_patient,
     lk.order_lines_administered, lk.order_lines_qualified, lk.order_lines_fpcc, lk.patients,
     lk.first_administration, lk.last_administration,
     p.source_file_id, p.line_number
