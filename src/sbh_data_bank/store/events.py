@@ -153,6 +153,29 @@ What the views decide, and nothing more:
     eligibility list by name letters and date of birth; when the list has
     several (``athena_departments`` > 1) it is the first in name order.
 
+``pres.recon_order_link``
+    One row per line of the logistics team's order log, linked both ways
+    (developer and Dr. Raj, 2026-12-07: the log is what says which account
+    and wholesaler each patient's drug was bought on). ``invoice_match``
+    says whether the number the team wrote is on the wholesaler's report
+    for the same account and brand (the invoice number; at CuraScript the
+    order number), and the invoice columns are those lines summed.
+    ``administration_match`` says whether the patient on the line (name
+    letters) was given that brand within 90 days of the arrival, or of the
+    order when no arrival is written: the first such day is taken.
+    ``qualified_under_account_entity`` is the qualification flag of the
+    entity that owns the account, on the day of that administration;
+    ``fpcc_drug`` is set when the finance team's FPCC list claims that
+    administration, in which case the drug was FPCC's and is not ours to
+    reconcile. Nothing is paired line to line or allocated.
+
+``pres.recon_purchase_order``
+    One row per invoice line on a clinic account with what the order log
+    says became of it: ``log_match`` and the counts of the order lines that
+    name its number, account and brand. A line the log does not name is
+    ``not in the order log``; ``pres.recon_administration_cost`` still
+    assigns administrations an invoice by date for those.
+
 A row whose account or place the mapping does not know, or knows without an
 entity, has ``covered_entity`` NULL. It is counted for no entity and is found
 with ``WHERE covered_entity IS NULL``.
@@ -226,7 +249,8 @@ WITH p AS (
         a.invoice AS invoice_number, CAST(a.ndc AS CHAR(11)) AS ndc,
         a.product_description AS item_description, a.shipped_qty AS quantity,
         a.invoice_ext_amt AS amount, a.contract_abbrev_name AS price_agreement,
-        CAST(NULL AS NVARCHAR(2000)) AS vendor_340b_id, a.source_file_id, a.line_number
+        CAST(NULL AS NVARCHAR(2000)) AS vendor_340b_id,
+        CAST(NULL AS NVARCHAR(2000)) AS order_number, a.source_file_id, a.line_number
     FROM pres.wholesaler_abc_purchases AS a
     UNION ALL
     SELECT 'wholesaler.cardinal.invoice', 'Cardinal',
@@ -234,7 +258,8 @@ WITH p AS (
         c.invoice_number, CAST(c.ndc AS CHAR(11)),
         c.trade_name, c.shipped_quantity,
         c.purchase_amount, c.invoice_type,
-        CAST(NULL AS NVARCHAR(2000)), c.source_file_id, c.line_number
+        CAST(NULL AS NVARCHAR(2000)), CAST(NULL AS NVARCHAR(2000)),
+        c.source_file_id, c.line_number
     FROM pres.wholesaler_cardinal_invoice AS c
     UNION ALL
     SELECT 'wholesaler.curascript.invoice', 'CuraScript',
@@ -242,7 +267,7 @@ WITH p AS (
         s.invoice_credit_number, CAST(s.ndc AS CHAR(11)),
         s.product_description, s.quantity_shipped_returned,
         s.extended_sell_price_inv, s.agreement_description_inv,
-        CAST(NULL AS NVARCHAR(2000)), s.source_file_id, s.line_number
+        CAST(NULL AS NVARCHAR(2000)), s.order_number, s.source_file_id, s.line_number
     FROM pres.wholesaler_curascript_invoice AS s
     UNION ALL
     SELECT 'wholesaler.mckesson.invoice', 'McKesson',
@@ -252,7 +277,8 @@ WITH p AS (
              THEN i.ndc_upc_current END AS CHAR(11)),
         i.item_description, i.net_quantity,
         i.extended_price, i.contract_lead_name,
-        CAST(NULL AS NVARCHAR(2000)), i.source_file_id, i.line_number
+        CAST(NULL AS NVARCHAR(2000)), CAST(NULL AS NVARCHAR(2000)),
+        i.source_file_id, i.line_number
     FROM pres.wholesaler_mckesson_invoice AS i
 ),
 pq AS (
@@ -280,7 +306,7 @@ x AS (
     JOIN xn AS n ON n.ndc = w.ndc
 )
 SELECT p.source_key, p.wholesaler, p.account_number, p.account_name, p.invoice_date,
-    p.invoice_number, p.ndc, p.item_description, p.quantity, p.amount,
+    p.invoice_number, p.order_number, p.ndc, p.item_description, p.quantity, p.amount,
     p.price_agreement, p.vendor_340b_id,
     CASE WHEN x.codes = 1 THEN x.hcpcs_code END AS hcpcs_code,
     x.labeler_name,
@@ -906,6 +932,183 @@ LEFT JOIN {_ACCOUNT_MAP} AS m
     AND (m.effective_to IS NULL OR n.order_date <= m.effective_to)
 """
 
+_ORDER_LINK = "pres.recon_order_link"
+
+#: How long after it arrived (or was ordered) a logged drug may be given and
+#: still be the drug of that order line.
+_GIVEN_WITHIN_DAYS = 90
+
+
+def _reference(expr: str) -> str:
+    """An invoice or order number as two reports can be compared on it: trimmed,
+    upper case, without leading zeros."""
+    t = f"LTRIM(RTRIM({expr}))"
+    return f"CAST(UPPER(SUBSTRING({t}, PATINDEX('%[^0]%', {t} + '.'), 100)) AS VARCHAR(100))"
+
+
+# The log's number for a line is the wholesaler's invoice number, except at
+# CuraScript, where the team writes the order number. `ref` is whichever the
+# wholesaler is known by, on both sides.
+_PURCHASE_REF = _reference(
+    "CASE WHEN p.wholesaler = 'CuraScript' THEN p.order_number ELSE p.invoice_number END"
+)
+_PURCHASE_WORD = f"CAST({_first_word('p.item_description')} AS VARCHAR(100))"
+
+# One order line of the log, linked both ways: to the wholesaler's invoice
+# lines it names, and to the administration the drug was ordered for. Nothing
+# is paired line to line: the invoice side is the lines of that number,
+# account and brand summed, and the administration side is one patient, brand
+# and day (an infusion is several rows, one per vial size). Every join is an
+# equality on narrow columns so the database can hash it.
+_ORDER_LINK_BODY = f"""
+WITH o AS (
+    SELECT e.*, {_reference("e.invoice_number")} AS ref,
+        CAST(e.product_word AS VARCHAR(100)) AS word,
+        CAST(e.name_key AS VARCHAR(200)) AS patient_key,
+        COALESCE(e.arrival_date, e.order_date) AS from_date
+    FROM pres.event_order AS e
+),
+pl AS (
+    SELECT CAST(p.wholesaler AS VARCHAR(20)) AS wholesaler,
+        TRY_CAST(p.account_number AS BIGINT) AS account,
+        {_PURCHASE_REF} AS ref, {_PURCHASE_WORD} AS word,
+        p.invoice_number, p.invoice_date, p.ndc, p.hcpcs_code, p.quantity, p.amount,
+        p.billing_units
+    FROM pres.event_purchase AS p
+    WHERE p.wholesaler IN ('ABC', 'Cardinal', 'CuraScript')
+),
+inv AS (
+    SELECT l.wholesaler, l.account, l.ref, l.word,
+        MIN(l.invoice_number) AS invoice_number, MIN(l.invoice_date) AS invoice_date,
+        COUNT(*) AS invoice_lines, SUM(l.quantity) AS invoice_quantity,
+        SUM(l.amount) AS invoice_amount, SUM(l.billing_units) AS invoice_billing_units,
+        MIN(l.ndc) AS invoice_ndc, MIN(l.hcpcs_code) AS invoice_hcpcs_code
+    FROM pl AS l
+    WHERE l.ref <> ''
+    GROUP BY l.wholesaler, l.account, l.ref, l.word
+),
+seen AS (
+    SELECT DISTINCT l.wholesaler, l.ref FROM pl AS l WHERE l.ref <> ''
+),
+adm AS (
+    SELECT CAST({_name_key("a.patient_name")} AS VARCHAR(200)) AS patient_key,
+        CAST({_first_word("a.drug_name")} AS VARCHAR(100)) AS word,
+        a.administration_date, a.patient_identifier, a.clinic,
+        COUNT(*) AS administration_rows, SUM(a.billing_units) AS billing_units,
+        MAX(CASE WHEN a.drug_source = 'FPCC' THEN 1 ELSE 0 END) AS fpcc,
+        MAX(CAST(a.qualified_std891132 AS INT)) AS std891132,
+        MAX(CAST(a.qualified_std891281 AS INT)) AS std891281
+    FROM pres.event_administration AS a
+    WHERE a.administration_date IS NOT NULL
+    GROUP BY {_name_key("a.patient_name")}, {_first_word("a.drug_name")},
+        a.administration_date, a.patient_identifier, a.clinic
+),
+hit AS (
+    SELECT o.source_file_id, o.line_number,
+        MAX(CASE WHEN q.word = o.word THEN 1 ELSE 0 END) AS drug_found
+    FROM o
+    INNER HASH JOIN (SELECT DISTINCT d.patient_key, d.word FROM adm AS d) AS q
+        ON q.patient_key = o.patient_key
+    WHERE o.patient_key <> ''
+    GROUP BY o.source_file_id, o.line_number
+),
+cand AS (
+    SELECT o.source_file_id, o.line_number, d.administration_date, d.patient_identifier,
+        d.clinic, d.administration_rows, d.billing_units, d.fpcc, d.std891132, d.std891281,
+        ROW_NUMBER() OVER (
+            PARTITION BY o.source_file_id, o.line_number
+            ORDER BY d.administration_date, d.patient_identifier, d.clinic) AS pick
+    FROM o
+    INNER HASH JOIN adm AS d ON d.patient_key = o.patient_key AND d.word = o.word
+    WHERE o.patient_key <> ''
+        AND DATEDIFF(DAY, o.from_date, d.administration_date)
+            BETWEEN 0 AND {_GIVEN_WITHIN_DAYS}
+)
+SELECT o.source_key, o.order_date, o.arrival_date, o.wholesaler, o.account_number,
+    o.site AS account_site, o.covered_entity, o.program,
+    o.order_number, o.clinic_name, o.product_name, o.product_word, o.quantity,
+    o.invoice_number AS invoice_as_written, o.ref AS invoice_ref,
+    CASE WHEN o.wholesaler IS NULL THEN 'wholesaler not recognised'
+         WHEN o.ref IS NULL OR o.ref = '' THEN 'no invoice number on the line'
+         WHEN i.ref IS NOT NULL THEN 'invoice found'
+         WHEN s.ref IS NOT NULL THEN 'number found, another account or drug'
+         ELSE 'number not on the wholesaler report' END AS invoice_match,
+    i.invoice_number, i.invoice_date, i.invoice_lines, i.invoice_quantity, i.invoice_amount,
+    i.invoice_billing_units, i.invoice_ndc, i.invoice_hcpcs_code,
+    o.patient_name, o.patient_number, o.encounter_number,
+    CASE WHEN o.patient_key IS NULL OR o.patient_key = '' THEN 'no patient on the line'
+         WHEN c.line_number IS NOT NULL THEN 'administered'
+         WHEN h.line_number IS NULL THEN 'patient not found in WeInfuse'
+         WHEN h.drug_found = 0 THEN 'patient found, never this drug'
+         ELSE 'patient and drug found, no administration within {_GIVEN_WITHIN_DAYS} days'
+         END AS administration_match,
+    c.administration_date,
+    DATEDIFF(DAY, o.from_date, c.administration_date) AS days_to_administration,
+    c.patient_identifier, c.clinic, c.administration_rows,
+    c.billing_units AS administered_billing_units,
+    CAST(c.fpcc AS BIT) AS fpcc_drug,
+    CAST(c.std891132 AS BIT) AS qualified_std891132,
+    CAST(c.std891281 AS BIT) AS qualified_std891281,
+    CAST(CASE o.covered_entity WHEN 'STD891132' THEN c.std891132
+        WHEN 'STD891281' THEN c.std891281 END AS BIT) AS qualified_under_account_entity,
+    o.source_file_id, o.line_number
+FROM o
+LEFT HASH JOIN inv AS i
+    ON i.wholesaler = o.wholesaler AND i.account = o.account_number
+    AND i.ref = o.ref AND i.word = o.word
+LEFT HASH JOIN seen AS s
+    ON s.wholesaler = o.wholesaler AND s.ref = o.ref
+LEFT HASH JOIN hit AS h
+    ON h.source_file_id = o.source_file_id AND h.line_number = o.line_number
+LEFT HASH JOIN cand AS c
+    ON c.source_file_id = o.source_file_id AND c.line_number = o.line_number AND c.pick = 1
+"""
+
+# One clinic invoice line with what the order log says became of it. The
+# log's lines for that number, account and brand are counted, not allocated:
+# two invoice lines of one brand on one invoice (two vial sizes) read the
+# same order lines.
+_PURCHASE_ORDER = f"""
+WITH lk AS (
+    SELECT CAST(k.wholesaler AS VARCHAR(20)) AS wholesaler, k.account_number AS account,
+        k.invoice_ref AS ref, CAST(k.product_word AS VARCHAR(100)) AS word,
+        COUNT(*) AS order_lines, SUM(k.quantity) AS ordered_quantity,
+        SUM(CASE WHEN k.administration_match <> 'no patient on the line' THEN 1 ELSE 0 END)
+            AS order_lines_with_patient,
+        SUM(CASE WHEN k.administration_match = 'administered' THEN 1 ELSE 0 END)
+            AS order_lines_administered,
+        SUM(CASE WHEN k.qualified_under_account_entity = 1 THEN 1 ELSE 0 END)
+            AS order_lines_qualified,
+        SUM(CASE WHEN k.fpcc_drug = 1 THEN 1 ELSE 0 END) AS order_lines_fpcc,
+        COUNT(DISTINCT k.patient_identifier) AS patients,
+        MIN(k.administration_date) AS first_administration,
+        MAX(k.administration_date) AS last_administration
+    FROM {_ORDER_LINK} AS k
+    WHERE k.invoice_match = 'invoice found'
+    GROUP BY k.wholesaler, k.account_number, k.invoice_ref, k.product_word
+)
+SELECT p.wholesaler, p.account_number, p.site AS account_site, p.covered_entity, p.program,
+    p.invoice_date, p.invoice_number, p.order_number, p.ndc, p.item_description, p.hcpcs_code,
+    p.quantity, p.amount, p.billing_units,
+    CASE WHEN lk.order_lines IS NULL THEN 'not in the order log'
+         WHEN lk.order_lines_with_patient = 0 THEN 'logged without a patient'
+         WHEN lk.order_lines_administered = 0 THEN 'logged to a patient, no administration found'
+         WHEN lk.order_lines_administered < lk.order_lines
+             THEN 'logged, some lines administered'
+         WHEN lk.order_lines_qualified < lk.order_lines_administered
+             THEN 'administered, a patient not qualified under the account''s entity'
+         ELSE 'administered to qualified patients' END AS log_match,
+    lk.order_lines, lk.ordered_quantity, lk.order_lines_with_patient,
+    lk.order_lines_administered, lk.order_lines_qualified, lk.order_lines_fpcc, lk.patients,
+    lk.first_administration, lk.last_administration,
+    p.source_file_id, p.line_number
+FROM pres.event_purchase AS p
+LEFT HASH JOIN lk
+    ON lk.wholesaler = p.wholesaler AND lk.account = TRY_CAST(p.account_number AS BIGINT)
+    AND lk.ref = {_PURCHASE_REF} AND lk.word = {_PURCHASE_WORD}
+WHERE p.site_type = 'clinic'
+"""
+
 #: name -> (the objects that must exist before the view can be created, body)
 EVENT_VIEWS: dict[str, tuple[tuple[str, ...], str]] = {
     # Before the purchases, which read it.
@@ -971,6 +1174,12 @@ EVENT_VIEWS: dict[str, tuple[tuple[str, ...], str]] = {
         (_UNIT_LEDGER, _CROSSWALK_QUARTER),
         _UNITS_BY_CODE_MONTH,
     ),
+    # After the three event views it reads.
+    _ORDER_LINK: (
+        ("pres.event_order", "pres.event_purchase", "pres.event_administration"),
+        _ORDER_LINK_BODY,
+    ),
+    "pres.recon_purchase_order": (("pres.event_purchase", _ORDER_LINK), _PURCHASE_ORDER),
 }
 
 

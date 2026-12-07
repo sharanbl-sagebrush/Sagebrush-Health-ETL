@@ -13,7 +13,7 @@ class TestEventStatements:
 
     def test_one_guarded_statement_per_view(self):
         statements = event_statements()
-        assert len(statements) == len(EVENT_VIEWS) == 9
+        assert len(statements) == len(EVENT_VIEWS) == 11
         for (name, (needs, _body)), sql in zip(EVENT_VIEWS.items(), statements, strict=True):
             assert sql.startswith("IF OBJECT_ID(")
             assert f"CREATE OR ALTER VIEW {name} AS" in sql
@@ -99,6 +99,49 @@ class TestEventStatements:
         assert "WHERE a.order_date IS NULL OR a.order_date < '2026-01-01'" in body
         # the current workbook is not filtered
         assert body.count("WHERE") == 1
+
+    def test_an_order_line_is_linked_to_its_invoice_and_its_administration(self):
+        """The log's number is the invoice number, at CuraScript the order
+        number (118 of 151 sampled, 2026-12-07); the administration is the
+        same patient and brand within 90 days of the arrival, or of the
+        order when no arrival is written. Nothing is paired line to line."""
+        names = list(EVENT_VIEWS)
+        link = "pres.recon_order_link"
+        for read in ("pres.event_order", "pres.event_purchase", "pres.event_administration"):
+            assert names.index(read) < names.index(link)
+        needs, body = EVENT_VIEWS[link]
+        assert set(needs) == {
+            "pres.event_order",
+            "pres.event_purchase",
+            "pres.event_administration",
+        }
+        assert "WHEN p.wholesaler = 'CuraScript' THEN p.order_number ELSE p.invoice_number" in body
+        assert "COALESCE(e.arrival_date, e.order_date) AS from_date" in body
+        assert "BETWEEN 0 AND 90" in body
+        # the entity that owns the account decides which qualification flag counts
+        assert "CASE o.covered_entity WHEN 'STD891132' THEN c.std891132" in body
+        # FPCC's drug is marked, not reconciled
+        assert "CAST(c.fpcc AS BIT) AS fpcc_drug" in body
+        # one row per order line: every join to it is a LEFT join
+        final = body[body.rindex("FROM o") :]
+        assert final.count("LEFT HASH JOIN") == 4 and "INNER" not in final
+
+    def test_a_clinic_invoice_line_says_what_the_log_made_of_it(self):
+        names = list(EVENT_VIEWS)
+        view = "pres.recon_purchase_order"
+        assert names.index("pres.recon_order_link") < names.index(view)
+        needs, body = EVENT_VIEWS[view]
+        assert set(needs) == {"pres.event_purchase", "pres.recon_order_link"}
+        # every clinic line is kept, in the log or not
+        assert "LEFT HASH JOIN lk" in body and "WHERE p.site_type = 'clinic'" in body
+        assert "'not in the order log'" in body
+        # only a number found on the same account and brand counts as logged
+        assert "WHERE k.invoice_match = 'invoice found'" in body
+
+    def test_a_curascript_purchase_carries_its_order_number(self):
+        _needs, body = EVENT_VIEWS["pres.event_purchase"]
+        assert "s.order_number, s.source_file_id" in body
+        assert "p.invoice_number, p.order_number, p.ndc" in body
 
     def test_an_order_names_its_wholesaler_and_account_as_the_purchases_do(self):
         _needs, body = EVENT_VIEWS["pres.event_order"]

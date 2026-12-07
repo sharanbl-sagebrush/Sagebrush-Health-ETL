@@ -827,3 +827,32 @@ the end, one bullet per day or event, as before.
   job's identity `Sites.Selected` and the role `read` on that one site
   the same day. The Graph calls are tested against a fake and have not
   yet run against the real site. 601 tests
+
+- **2026-12-07 (later): Dr. Raj named the entities, the map is corrected,
+  and the order log links invoices to administrations.** Dr. Raj: ABC
+  only had an STD891132 account; CuraScript only had an open account for
+  STD891281, before April 2026 as well; SC on Cardinal 2057234776 was
+  STD891132 in 2025 and NV had FPCC drug beside it. The developer: take
+  "ABC only had STD891132" as confirmation for every ABC clinic account,
+  and FPCC's drug is bought on FPCC's own account, never ours, so it is
+  marked from the finance team's list and not reconciled. Corrected
+  workbook in `12072026` (217 rows, the two date columns present and
+  empty: no account needed a dated row): ABC 0100583154, 0100461951,
+  0100470833 and 0100548260 and Cardinal 2057234776 are STD891132;
+  CuraScript 0120095824 stays STD891281, now confirmed. Loaded: 217
+  inserted and 217 vanished (the key gained `effective_from`, so every
+  identity is new), the location sheet 474 unchanged. Clinic purchases
+  in the period are still 5,469 lines and $20,262,573.40; by entity the
+  340B lines are now STD891132 $6,985,380.99, STD891281 $7,714,737.11,
+  STD06489 $243,878.69. `pres.event_purchase` gains `order_number`
+  (CuraScript's; the log writes that, not the invoice number). Two new
+  views, migrated the same day: `pres.recon_order_link` (9,411 order
+  lines: 4,767 name an invoice found on the same account and brand,
+  6,372 reach an administration; of the administered lines the patient
+  was qualified under the account's entity on 2,182 of 2,226 for ABC
+  STD891132, 1,359 of 1,395 for CuraScript STD891281 and 751 of 810 for
+  Cardinal STD891132) and `pres.recon_purchase_order` (every clinic
+  invoice line with what the log made of it). Of the $14.94M of 340B
+  clinic purchases to 2026-10-20, $6.92M is on an invoice the log
+  names; the first half of 2025 is the gap (CuraScript: none of
+  $4.49M, the log of that time carries no order numbers). 604 tests
