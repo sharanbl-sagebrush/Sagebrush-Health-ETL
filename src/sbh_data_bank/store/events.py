@@ -1226,6 +1226,27 @@ LEFT HASH JOIN cand AS c
     ON c.source_file_id = o.source_file_id AND c.line_number = o.line_number AND c.pick = 1
 """
 
+#: How long after the last credit of a batch its re-billing may be dated.
+_REBILLED_WITHIN_DAYS = 15
+
+# A CuraScript credit at a 340B price that names no other invoice takes back
+# a sale the report does not hold: the report starts 2024-08-06, and every
+# 340B sale in it that was taken back is taken back by a correction that
+# names it (measured 2026-12-08 on the one drug this happened to at scale).
+# The sale is therefore older than the report and so than the period. The
+# drug was billed again at list in the same days, on new invoices that name
+# nothing either: on 2026-12-08, 228 such credits stood beside 228 such
+# sales on six accounts, package for package on all but one. Both sides
+# belong to a purchase before the period (developer, 2026-12-08: "if they
+# are in 2024, yes") and carry no purchase date.
+_EARLIER = (
+    "CASE WHEN u.account IS NULL THEN NULL"
+    " WHEN p.amount < 0 AND p.price = '340B ' THEN 'credit of an earlier purchase'"
+    " WHEN p.amount > 0 AND p.price <> '340B ' AND p.invoice_date BETWEEN u.first_credit"
+    f" AND DATEADD(day, {_REBILLED_WITHIN_DAYS}, u.last_credit)"
+    " THEN 'rebill of an earlier purchase' END"
+)
+
 # One clinic invoice line with what the order log says became of it. The
 # log's lines for that number, account and brand are counted, not allocated:
 # two invoice lines of one brand on one invoice (two vial sizes) read the
@@ -1270,13 +1291,23 @@ ch AS (
             THEN CONVERT(CHAR(8), c.invoice_date, 112) + c.price END), 5) AS final_price
     FROM c
     GROUP BY c.wholesaler, c.account, c.chain_ref, c.ndc
+),
+u AS (
+    SELECT c.account, c.ndc, MIN(c.invoice_date) AS first_credit,
+        MAX(c.invoice_date) AS last_credit
+    FROM c
+    WHERE c.wholesaler = 'CuraScript' AND c.is_correction = 0 AND c.amount < 0
+        AND c.price = '340B '
+    GROUP BY c.account, c.ndc
 )
 SELECT p.wholesaler, p.account_number, p.site AS account_site, p.covered_entity, p.program,
     p.invoice_date, p.invoice_number, p.order_number, p.ndc, p.item_description, p.hcpcs_code,
     p.quantity, p.amount, p.billing_units, p.price_agreement,
-    CASE WHEN p.is_correction = 1 THEN 'correction' ELSE 'sale' END AS line_kind,
+    COALESCE({_EARLIER},
+        CASE WHEN p.is_correction = 1 THEN 'correction' ELSE 'sale' END) AS line_kind,
     p.original_invoice_number,
-    CASE WHEN p.wholesaler = 'CuraScript' THEN ch.purchase_date ELSE p.invoice_date END
+    CASE WHEN {_EARLIER} IS NOT NULL THEN NULL
+        WHEN p.wholesaler = 'CuraScript' THEN ch.purchase_date ELSE p.invoice_date END
         AS purchase_date,
     ch.chain_lines, ch.corrections AS chain_corrections, ch.net_quantity AS chain_net_quantity,
     ch.net_amount AS chain_net_amount, ch.net_billing_units AS chain_net_billing_units,
@@ -1304,6 +1335,9 @@ INNER HASH JOIN ch
 LEFT HASH JOIN lk
     ON lk.wholesaler = p.wholesaler AND lk.account = p.account
     AND lk.ref = p.log_ref AND lk.word = p.word
+LEFT HASH JOIN u
+    ON u.account = p.account AND u.ndc = p.ndc
+    AND p.wholesaler = 'CuraScript' AND p.is_correction = 0
 """
 
 #: name -> (the objects that must exist before the view can be created, body)

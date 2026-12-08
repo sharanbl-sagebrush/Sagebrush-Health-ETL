@@ -957,3 +957,23 @@ the end, one bullet per day or event, as before.
   request and Graph's error code; and once the day's copy exists
   Graph is not asked again that day. Not yet proven against the site
   as the job's identity: that needs the image. 611 tests
+
+- **2026-12-08: a CuraScript credit that names no invoice, and its
+  re-billing, leave the period.** Developer: "if they are in 2024,
+  yes". They are older than the report: on account 0120095824 every
+  340B sale of the drug from August 2024 on that was taken back is
+  taken back by a correction that names it (1,744 packages sold to
+  January 2025, 2,265 credited against those invoices), so the 153
+  credits that name nothing (1,352 packages, 2025-03-31..04-02) are of
+  sales before 2024-08-06, where the report starts. `line_kind` now
+  reads `credit of an earlier purchase` for such a credit and `rebill
+  of an earlier purchase` for a sale off the 340B price on the same
+  account and NDC from the first such credit to 15 days after the
+  last; both have no `purchase_date`. On the clinic accounts: 189
+  credits (-$894,640.12) and 189 rebills ($2,805,101.04), of which
+  153 and 154 ($1,324,802.30 net) on the 340B account. By purchase
+  date the period now holds STD891132 $6,985,380.99, STD891281
+  $5,183,336.44, STD06489 $243,878.69; not in the log $1,799,285.22,
+  $2,040,695.05 and $86,154.23. Two accounts with no stated program
+  (0120089566, 0120093176) also took 340B-priced credits in those
+  days. Image `b3aee6b` deployed on the developer's word. 612 tests

@@ -434,3 +434,17 @@ class TestEventStatements:
         _needs, body = EVENT_VIEWS["pres.recon_administration_cost"]
         assert "ON b.hcpcs_code = w.hcpcs_code" not in body
         assert "UNION ALL" in body and "PARTITION BY v.clinic, v.hcpcs_code, v.pool" in body
+
+    def test_a_credit_that_names_no_invoice_is_of_an_earlier_purchase(self):
+        """CuraScript, March and April 2025: 228 credits at the 340B price
+        and 228 sales at list on six accounts, none naming another invoice.
+        Every 340B sale in the report that was taken back is taken back by
+        a correction that names it, so these are of sales older than the
+        report. Developer, 2026-12-08: out of the period. Both sides keep
+        their line and lose their purchase date."""
+        _needs, body = EVENT_VIEWS["pres.recon_purchase_order"]
+        assert "c.is_correction = 0 AND c.amount < 0" in body
+        assert "THEN 'credit of an earlier purchase'" in body
+        assert "DATEADD(day, 15, u.last_credit)" in body
+        assert "THEN 'rebill of an earlier purchase' END IS NOT NULL THEN NULL" in body
+        assert "ON u.account = p.account AND u.ndc = p.ndc" in body
