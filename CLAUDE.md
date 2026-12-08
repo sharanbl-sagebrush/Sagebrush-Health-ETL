@@ -225,7 +225,7 @@ python scripts/freshness.py --env-file .env [--email]   # is every source curren
 python scripts/retype.py --env-file .env --only <spec key>   # what a spec edit does to loaded data
 python scripts/rebuild.py --env-file .env --only <spec key> [--apply]   # apply a spec edit to loaded data (D18)
 python scripts/close_runs.py --env-file .env [--apply]       # runs a dead process left open
-python scripts/sign_off.py --env-file .env [--period YYYY-MM [--reopen] [--apply]]   # sign off a reconciliation month
+python scripts/sign_off.py --env-file .env [--period YYYY-MM[:YYYY-MM] [--reopen] [--apply]]   # sign off a reconciliation period
 ```
 
 Always pass `--fast` for a real load: the batched path is the proven one and

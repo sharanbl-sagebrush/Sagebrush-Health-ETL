@@ -937,3 +937,10 @@ the end, one bullet per day or event, as before.
   with any sale in the report, which starts 2024-08-06: a rebill of
   drug bought before the report begins, not linked by CuraScript.
   The image went to `7f01d93` on the developer's word. 608 tests
+
+- **2026-12-08: one sign-off can cover a run of months.** Developer:
+  the program stopped, so January 2025 to October 2026 is signed off
+  once rather than 22 times. `scripts/sign_off.py --period
+  2025-01:2026-10` writes one row for the whole span (8,220 order
+  lines today) and refuses a sign-off that overlaps one in force,
+  since a line must belong to one period. Nothing is signed off yet
