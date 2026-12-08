@@ -15,12 +15,13 @@ What stands on each side:
   whose purchase date is from ``--opening`` to the cut-off. A CuraScript
   chain is one lot of its net units on its first sale line; an ABC or
   Cardinal return is taken off the latest earlier purchase of that account
-  and NDC. The opening is the first day of the period (developer,
-  2026-12-08: "we need it from 2025 January"; HRSA asks for the last six
-  months and goes further back only on a deficiency), so nothing bought in
-  2024 is assigned and the first infusions of January 2025 find an empty
-  shelf. An earlier ``--opening`` lets earlier purchases stand in as the
-  opening stock, with the administrations from that date consuming them.
+  and NDC. The reconciliation is of January 2025 on (developer,
+  2026-12-08; HRSA asks for the last six months and goes further back
+  only on a deficiency), and the purchases of December 2024 stand in as
+  the stock January opened with ("we can still take December purchases
+  for 2025 Jan": most drug is given within two weeks of its order). The
+  administrations of December consume that stock first, so it is not
+  counted twice; only rows of the period are reported and written.
 * Administrations: buy-and-bill rows whose patient is on the Athena
   qualification list and whose drug was not FPCC's (``drug_source`` =
   ``340B``). A row that the logistics team's FPCC sheets answer (same
@@ -106,28 +107,60 @@ WHERE a.inventory_type = 'Buy & Bill' AND a.drug_source = '340B'
             AND DATEDIFF(DAY, f.order_date, a.administration_date) BETWEEN 0 AND 90))
 """
 # Athena qualifies a patient for the entity of their department when their
-# oldest qualifying event is in the eighteen months before the day.
+# newest qualifying event is in the eighteen months before the day. One row
+# per Athena row of the patient: the department's entity (NULL when it is
+# not one of ours), the newest event, the day and the day eighteen months
+# before it.
 ATHENA = f"""
-SELECT DISTINCT a.source_file_id, a.line_number, m.covered_entity
+SELECT a.source_file_id, a.line_number, m.covered_entity, t.ptnt_dt_f_nwst_qlfyng_vnt,
+    a.administration_date, DATEADD(MONTH, -18, a.administration_date)
 FROM pres.event_administration AS a
 JOIN pres.ehr_athena_eligibility AS t
     ON t.patientdob = a.patient_dob
     AND {_name_key("t.patient_lastname + t.patient_firstname")} = {_name_key("a.patient_name")}
-JOIN pres.reference_entity_location_map AS m
+LEFT JOIN pres.reference_entity_location_map AS m
     ON m.source = 'ehr.athena.eligibility' AND m.value_1 = t.curr_dprtmnt
 WHERE a.inventory_type = 'Buy & Bill' AND a.drug_source = '340B'
     AND a.administration_date BETWEEN ? AND ?
-    AND m.covered_entity IS NOT NULL
-    AND t.ptnt_dt_f_ldst_qlfyng_vnt
-        BETWEEN DATEADD(MONTH, -18, a.administration_date) AND a.administration_date
 """
+TOO_OLD = "Athena: newest qualifying date more than 18 months before the infusion"
+TOO_NEW = "Athena: newest qualifying date after the infusion"
+NO_DATE = "Athena: no qualifying date"
+OTHER_DEPARTMENT = "Athena: qualified in a department of no entity of ours"
+NOT_FOUND = "Athena: patient not found by name and date of birth"
+
+
+def athena_says(rows: list[tuple]) -> tuple[frozenset[str], str | None]:
+    """The entities Athena qualifies one administration's patient for, and,
+    when it qualifies them for none, why: the reason nearest to qualifying."""
+    entities = set()
+    reasons = set()
+    for entity, newest, day, floor in rows:
+        if newest is None:
+            reasons.add(NO_DATE)
+        elif newest > day:
+            reasons.add(TOO_NEW)
+        elif newest < floor:
+            reasons.add(TOO_OLD)
+        elif entity is None:
+            reasons.add(OTHER_DEPARTMENT)
+        else:
+            entities.add(entity)
+    if entities:
+        return frozenset(entities), None
+    for reason in (OTHER_DEPARTMENT, TOO_OLD, TOO_NEW, NO_DATE):
+        if reason in reasons:
+            return frozenset(), reason
+    return frozenset(), NOT_FOUND
+
+
 INSERT = (
     "INSERT INTO pres.recon_unit_match (match_rule, computed_at, administration_file_id, "
     "administration_line, administration_date, clinic, patient_identifier, hcpcs_code, "
     "administered_units, matched_units, match, patient_qualified, account_serves_clinic, "
     "invoice_file_id, invoice_line, wholesaler, account_number, account_entity, invoice_number, "
-    "invoice_ndc, purchase_date, days_from_purchase, qualified_by) VALUES ("
-    + ", ".join("?" * 23)
+    "invoice_ndc, purchase_date, days_from_purchase, qualified_by, qualification_note) VALUES ("
+    + ", ".join("?" * 24)
     + ")"
 )
 
@@ -199,7 +232,7 @@ def main() -> int:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("--env-file", type=Path)
-    parser.add_argument("--opening", type=date.fromisoformat, default=PERIOD_START)
+    parser.add_argument("--opening", type=date.fromisoformat, default=date(2024, 12, 1))
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args()
     if args.env_file:
@@ -213,9 +246,9 @@ def main() -> int:
         named: dict[tuple, set[tuple]] = defaultdict(set)
         for patient, word, day, wholesaler, account, ref in db.execute(NAMED):
             named[(patient, word, day)].add((wholesaler, account, ref))
-        athena: dict[tuple, set[str]] = defaultdict(set)
-        for file_id, line, entity in db.execute(ATHENA, args.opening, CUT_OFF):
-            athena[(file_id, line)].add(entity)
+        athena: dict[tuple, list[tuple]] = defaultdict(list)
+        for file_id, line, *rest in db.execute(ATHENA, args.opening, CUT_OFF):
+            athena[(file_id, line)].append(tuple(rest))
         doses: list[Dose] = []
         aside: list[tuple[Dose, str]] = []
         for row in db.execute(DOSES, args.opening, CUT_OFF):
@@ -231,7 +264,7 @@ def main() -> int:
                 hcpcs or "",
                 Decimal(units or 0),
                 qualified,
-                frozenset(athena.get((file_id, line), ())),
+                *athena_says(athena.get((file_id, line), [])),
             )
             if (file_id, line) in fpcc:
                 aside.append((d, FPCC_LOGISTICS))
@@ -312,6 +345,14 @@ def report(matches: list[Match], lots: list[Lot], supply: Decimal) -> None:
         if m.lot is not None and not (m.kind in (ORDER_LOG, QUALIFIED) and m.patient_qualified):
             why = m.kind if m.kind != ORDER_LOG else f"{ORDER_LOG}, patient not qualified"
             findings[(why, m.lot.entity, m.dose.clinic)] += m.units
+    notes: Counter = Counter()
+    for m in period:
+        if m.lot is not None and not m.patient_qualified:
+            notes[m.dose.athena_note or "Athena qualifies them under another entity"] += m.units
+    print("\nunits to a patient not qualified under the account's entity, by what Athena says")
+    for note, n in notes.most_common():
+        print(f"  {n:>14,.0f}  {note}")
+
     print("\nunits assigned with a finding, by entity of the account and clinic")
     for (why, entity, clinic), n in sorted(findings.items(), key=lambda kv: -kv[1])[:14]:
         print(f"  {n:>14,.0f}  {entity}  {clinic}  {why}")
@@ -359,6 +400,7 @@ def write(db: Database, matches: list[Match]) -> None:
                 lot.day if lot else None,
                 (d.day - lot.day).days if lot else None,
                 m.qualified_by,
+                d.athena_note if lot is not None and not m.patient_qualified else None,
             )
         )
     with db.transaction() as cursor:

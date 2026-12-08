@@ -1051,3 +1051,23 @@ the end, one bullet per day or event, as before.
   is 41%, 59%, 39%, 76% in 2025 and 85%, 87%, 88% in the first three
   quarters of 2026: the gap is 2025, its first quarter for want of the
   2024 stock and its third around the STD06489 pause. 629 tests
+
+- **2026-12-09: December 2024 purchases open the shelf, and Athena is
+  read by the newest qualifying date (rule `units-3`).** Developer:
+  the December purchases may serve January ("most of the drugs ordered
+  came within 2 weeks"), with December's administrations consuming
+  them first; and the Athena test was meant on the newest qualifying
+  date, not the oldest. A row whose patient is not qualified now says
+  what Athena says of them (`qualification_note`). Result: 5,109 of
+  6,660 drug infusions reconcile (76.7%), 868 have a purchase with a
+  finding, 683 lack one in whole or part. Units: 76.3% to a qualified
+  patient in time (list 853,669, Athena 23,789, CT clinic 17,495),
+  10.0% to a patient not qualified under the entity, 2.6% from a
+  purchase dated two to seven days after, 8.3% none. The newest date
+  barely helps as written: Athena is a snapshot of today, so for an
+  infusion of 2025 the newest qualifying event is usually AFTER the
+  infusion (118,110 of the 142,171 not-qualified units), not eighteen
+  months before it; only 4,150 units are of patients whose newest
+  event is too old. Open with the developer: whether a patient whose
+  oldest event is before the infusion and whose newest is after it
+  counts as qualified on the day. 633 tests

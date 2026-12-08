@@ -445,6 +445,8 @@ CREATE TABLE meta.recon_signoff (
 --   match             how the purchase was chosen, or why there is none
 --   qualified_by      what says the patient is qualified under the account's
 --                     entity - the qualification list, Athena, the CT clinic
+--   qualification_note  on a row whose patient is not qualified - what
+--                     Athena says of them (newest qualifying date too old)
 --   invoice_file_id, invoice_line  the line in pres.event_purchase
 IF OBJECT_ID('pres.recon_unit_match') IS NULL
 CREATE TABLE pres.recon_unit_match (
@@ -471,7 +473,8 @@ CREATE TABLE pres.recon_unit_match (
     invoice_ndc             CHAR(11)       NULL,
     purchase_date           DATE           NULL,
     days_from_purchase      INT            NULL,
-    qualified_by            NVARCHAR(40)   NULL
+    qualified_by            NVARCHAR(40)   NULL,
+    qualification_note      NVARCHAR(100)  NULL
 );
 
 -- Rows that would not parse, kept whole so they can be corrected and replayed
@@ -541,6 +544,7 @@ _META_COLUMNS_ADDED: tuple[tuple[str, str, str], ...] = (
     ("meta.batch", "rows_conflict", "INT NOT NULL DEFAULT 0"),
     ("meta.batch", "rows_vanished", "INT NOT NULL DEFAULT 0"),
     ("pres.recon_unit_match", "qualified_by", "NVARCHAR(40) NULL"),
+    ("pres.recon_unit_match", "qualification_note", "NVARCHAR(100) NULL"),
 )
 
 

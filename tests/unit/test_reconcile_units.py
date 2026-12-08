@@ -169,3 +169,42 @@ class TestNetCredits:
 
 def test_a_reference_is_compared_without_leading_zeros_or_case():
     assert reference(" 00ab12 ") == "AB12" and reference(None) == ""
+
+
+class TestAthenaSays:
+    """``scripts/reconcile_units.athena_says``: the developer's rule of
+    2026-12-08, the newest qualifying event within eighteen months."""
+
+    DAY, FLOOR = date(2025, 6, 1), date(2023, 12, 1)
+
+    def _says(self, *rows):
+        import importlib.util
+        from pathlib import Path
+
+        path = Path(__file__).resolve().parents[2] / "scripts" / "reconcile_units.py"
+        spec = importlib.util.spec_from_file_location("reconcile_units", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module, module.athena_says([(e, n, self.DAY, self.FLOOR) for e, n in rows])
+
+    def test_a_newest_event_inside_eighteen_months_qualifies_for_the_department_s_entity(self):
+        _m, (entities, note) = self._says(("STD891281", date(2024, 3, 1)))
+        assert entities == {"STD891281"} and note is None
+
+    def test_a_newest_event_older_than_that_is_said_so(self):
+        m, (entities, note) = self._says(("STD891281", date(2023, 11, 30)))
+        assert not entities and note == m.TOO_OLD
+
+    def test_one_row_that_qualifies_is_enough(self):
+        _m, (entities, note) = self._says(("STD891281", date(2020, 1, 1)), ("STD891132", self.DAY))
+        assert entities == {"STD891132"} and note is None
+
+    def test_the_other_reasons(self):
+        m, (_e, note) = self._says(("STD891281", date(2025, 6, 2)))
+        assert note == m.TOO_NEW
+        m, (_e, note) = self._says(("STD891281", None))
+        assert note == m.NO_DATE
+        m, (_e, note) = self._says((None, date(2025, 1, 1)))
+        assert note == m.OTHER_DEPARTMENT
+        m, (_e, note) = self._says()
+        assert note == m.NOT_FOUND
