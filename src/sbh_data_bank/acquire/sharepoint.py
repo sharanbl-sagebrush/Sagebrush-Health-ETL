@@ -33,13 +33,19 @@ Settings: ``SBH_SHAREPOINT_SITE`` is the site as Graph addresses it
 the file names to take, separated by ``;``. A file is found by its name
 anywhere in the site's document libraries, so moving it to another folder
 changes nothing; two files of one name is a refusal, never a guess.
+
+The libraries are walked folder by folder. Graph's search was the first
+way and failed with HTTP 500 on every pass of 2026-12-08: search is not
+served to an application that holds ``Sites.Selected``, while listing a
+folder is. Once every file has its copy for the day, Graph is not asked
+again until the next.
 """
 
 from __future__ import annotations
 
 import json
 import os
-import urllib.parse
+import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -62,6 +68,11 @@ __all__ = [
 
 GRAPH = "https://graph.microsoft.com/v1.0"
 GRAPH_SCOPE = "https://graph.microsoft.com/.default"
+
+_ITEM_FIELDS = "id,name,eTag,size,lastModifiedDateTime,file,folder"
+#: A site walk that needs more requests than this is refused: the site is
+#: not the few libraries this was written for, and the file needs a path.
+MAX_WALK_REQUESTS = 2000
 
 #: What ``meta.blob.account`` holds for a file read from SharePoint, and the
 #: folder of the copies under ``mirror/``.
@@ -153,17 +164,15 @@ class SharePointFiles:
         self._get_bytes = get_bytes
         self._now = now
         self._items: dict[str, tuple[str, str]] = {}
+        self._walked: dict[str, list[dict[str, Any]]] = {}
 
     def _find(self, file_name: str) -> dict[str, Any]:
         site = self._get_json(f"{GRAPH}/sites/{self._settings.site}?$select=id")
         drives = self._get_json(f"{GRAPH}/sites/{site['id']}/drives?$select=id,name")
-        query = urllib.parse.quote(file_name.replace("'", "''"))
         found = []
         for drive in drives.get("value", []):
-            url = f"{GRAPH}/drives/{drive['id']}/root/search(q='{query}')"
-            hits = self._get_json(url + "?$select=id,name,eTag,size,lastModifiedDateTime,file")
-            for item in hits.get("value", []):
-                if "file" in item and item.get("name", "").lower() == file_name.lower():
+            for item in self._walk(drive["id"]):
+                if item.get("name", "").lower() == file_name.lower():
                     found.append((drive["id"], item))
         if len(found) != 1:
             raise SharePointError(
@@ -173,8 +182,40 @@ class SharePointFiles:
         drive_id, item = found[0]
         return {**item, "drive_id": drive_id}
 
+    def _walk(self, drive_id: str) -> list[dict[str, Any]]:
+        """Every file of one library, folder by folder, each page of each
+        folder. Kept per pass, so several file names cost one walk."""
+        if drive_id in self._walked:
+            return self._walked[drive_id]
+        select = f"?$select={_ITEM_FIELDS}&$top=200"
+        todo = [f"{GRAPH}/drives/{drive_id}/root/children{select}"]
+        files: list[dict[str, Any]] = []
+        requests = 0
+        while todo:
+            url = todo.pop()
+            requests += 1
+            if requests > MAX_WALK_REQUESTS:
+                raise SharePointError(
+                    f"{self._settings.site} takes more than {MAX_WALK_REQUESTS} requests to walk"
+                )
+            page = self._get_json(url)
+            if page.get("@odata.nextLink"):
+                todo.append(page["@odata.nextLink"])
+            for item in page.get("value", []):
+                if "file" in item:
+                    files.append(item)
+                elif "folder" in item and (item["folder"] or {}).get("childCount", 1):
+                    todo.append(f"{GRAPH}/drives/{drive_id}/items/{item['id']}/children{select}")
+        self._walked[drive_id] = files
+        return files
+
+    @property
+    def file_names(self) -> tuple[str, ...]:
+        return self._settings.files
+
     def list_files(self) -> list[RemoteFile]:
         now = self._now()
+        self._walked = {}
         listed = []
         for file_name in self._settings.files:
             item = self._find(file_name)
@@ -218,6 +259,9 @@ class DueOnly:
         now = self._now()
         if now.hour < self._after:
             return []
+        taken = {name for name, _etag in self._seen}
+        if all(snapshot_name(f, now) in taken for f in self._site.file_names):
+            return []
         return due(self._site.list_files(), self._seen, now=now, after_hour_utc=self._after)
 
     def download(self, name: str, target: Path) -> None:
@@ -225,6 +269,21 @@ class DueOnly:
 
     def upload(self, name: str, source: Path) -> None:
         self._site.upload(name, source)
+
+
+def _graph_error(url: str, status: int, body: bytes) -> str:
+    """What Graph refused, without the ids: the kind of request, the HTTP
+    status and Graph's own error code. A bare ``HTTP Error 500`` said nothing
+    about which of four requests failed (2026-12-08)."""
+    path = url.split("?", 1)[0].removeprefix(GRAPH)
+    kind = "search" if "/search(" in path else path.rstrip("/").rsplit("/", 1)[-1]
+    if path.startswith("/sites/") and path.count("/") <= 4 and kind != "drives":
+        kind = "site"
+    try:
+        code = (json.loads(body).get("error") or {}).get("code")
+    except ValueError:
+        code = None
+    return f"Graph answered {status} ({code or 'no error code'}) to the {kind} request"
 
 
 def open_sharepoint(settings: SharePointSettings) -> SharePointFiles:
@@ -238,8 +297,11 @@ def open_sharepoint(settings: SharePointSettings) -> SharePointFiles:
     def get_json(url: str) -> dict[str, Any]:
         token = credential.get_token(GRAPH_SCOPE).token
         request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})  # noqa: S310
-        with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310
-            return json.loads(response.read())
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310
+                return json.loads(response.read())
+        except urllib.error.HTTPError as exc:
+            raise SharePointError(_graph_error(url, exc.code, exc.read())) from exc
 
     def get_bytes(url: str) -> bytes:
         if not url.startswith("https://"):

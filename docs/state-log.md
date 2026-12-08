@@ -944,3 +944,16 @@ the end, one bullet per day or event, as before.
   2025-01:2026-10` writes one row for the whole span (8,220 order
   lines today) and refuses a sign-off that overlaps one in force,
   since a line must belong to one period. Nothing is signed off yet
+
+- **2026-12-08: the first SharePoint pull failed, and the search is
+  replaced by a walk.** From 06:00 UTC every pass of the acquire job
+  logged `could not read SharePoint: HTTP Error 500` about a second
+  after starting, and no snapshot was taken. The same four requests
+  sent from a developer login pass the site and the library listing
+  and are refused at the search, which Graph does not serve to an
+  application holding `Sites.Selected`. The file is now found by
+  listing the libraries folder by folder (every page, empty folders
+  skipped, refused past 2,000 requests); a refusal names the kind of
+  request and Graph's error code; and once the day's copy exists
+  Graph is not asked again that day. Not yet proven against the site
+  as the job's identity: that needs the image. 611 tests
