@@ -1,0 +1,339 @@
+"""Match every 340B administration to a purchase, in billing units.
+
+    python scripts/reconcile_units.py --env-file .env            # compute and report
+    python scripts/reconcile_units.py --env-file .env --apply    # and write the result
+
+Reads the event views, runs ``reconcile.units.allocate`` (the rule is in
+that module's docstring) and, with ``--apply``, replaces
+``pres.recon_unit_match`` with the result in one transaction: one row per
+administration row and purchase line it took units from, and one row for
+whatever units found no purchase.
+
+What stands on each side:
+
+* Purchases: the clinic accounts' 340B lines from ``pres.recon_purchase_order``
+  whose purchase date is from ``--opening`` (default 2024-10-01) to the
+  cut-off. A CuraScript chain is one lot of its net units on its first sale
+  line; an ABC or Cardinal return is taken off the latest earlier purchase
+  of that account and NDC. Purchases before the period stand in as the
+  stock the period opened with, and administrations from the same date
+  consume them, so January 2025 does not open on an empty shelf.
+* Administrations: buy-and-bill rows whose patient is on the Athena
+  qualification list and whose drug was not FPCC's (``drug_source`` =
+  ``340B``). A row that the logistics team's FPCC sheets answer (same
+  patient and brand, on the infusion date, within seven days of it, or
+  within ninety days of an order that has no infusion date) is FPCC's drug
+  as well (developer, 2026-12-08) and takes no purchase.
+
+Only rows of the period (2025-01-01 to the cut-off) are written.
+
+PHI: prints counts, units and category values. The table holds WeInfuse's
+patient identifier and no name.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from collections import Counter, defaultdict
+from datetime import date, datetime
+from decimal import Decimal
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from sbh_data_bank.commit.engine import utc_now  # noqa: E402
+from sbh_data_bank.reconcile import (  # noqa: E402
+    ORDER_LOG,
+    QUALIFIED,
+    RULE,
+    Dose,
+    Lot,
+    Match,
+    allocate,
+    net_credits,
+    reference,
+)
+from sbh_data_bank.store.config import SqlSettings, load_env_file  # noqa: E402
+from sbh_data_bank.store.connection import Database  # noqa: E402
+from sbh_data_bank.store.events import _first_word, _name_key  # noqa: E402
+
+PERIOD_START = date(2025, 1, 1)
+CUT_OFF = date(2026, 10, 20)
+
+NO_CODE = "no billing code on the administration"
+NEVER_BOUGHT = "drug never bought on a 340B clinic account"
+FPCC_LOGISTICS = "FPCC drug (logistics FPCC list)"
+
+LOTS = """
+SELECT c.source_file_id, c.line_number, c.wholesaler, TRY_CAST(c.account_number AS BIGINT),
+    c.covered_entity, c.account_site, c.hcpcs_code, c.ndc, c.purchase_date, c.billing_units,
+    c.chain_net_billing_units, c.line_kind, c.invoice_number, c.order_number,
+    c.original_invoice_number, c.invoice_date
+FROM pres.recon_purchase_order AS c
+WHERE c.program = '340B' AND c.hcpcs_code IS NOT NULL
+    AND c.purchase_date BETWEEN ? AND ?
+"""
+WORD = _first_word("a.drug_name")
+DOSES = f"""
+SELECT a.source_file_id, a.line_number, a.administration_date, a.clinic, a.patient_identifier,
+    CAST({WORD} AS VARCHAR(100)), a.hcpcs_code, a.billing_units,
+    CAST(a.qualified_std891132 AS INT), CAST(a.qualified_std891281 AS INT), a.ndc
+FROM pres.event_administration AS a
+WHERE a.inventory_type = 'Buy & Bill' AND a.drug_source = '340B'
+    AND a.administration_date BETWEEN ? AND ?
+"""
+NAMED = """
+SELECT k.patient_identifier, CAST(k.product_word AS VARCHAR(100)), k.administration_date,
+    k.wholesaler, k.account_number, k.matched_ref
+FROM pres.recon_order_link AS k
+WHERE k.administration_match = 'administered' AND k.matched_ref IS NOT NULL
+"""
+FPCC = f"""
+SELECT DISTINCT a.source_file_id, a.line_number
+FROM pres.event_administration AS a
+JOIN pres.logistics_buybill_fpcc_orders AS f
+    ON {_name_key("f.patient_name")} = {_name_key("a.patient_name")}
+    AND {_first_word("f.product_name")} = {WORD}
+WHERE a.inventory_type = 'Buy & Bill' AND a.drug_source = '340B'
+    AND a.administration_date BETWEEN ? AND ?
+    AND {_name_key("f.patient_name")} <> ''
+    AND (ABS(DATEDIFF(DAY, f.infusion_date, a.administration_date)) <= 7
+        OR (f.infusion_date IS NULL
+            AND DATEDIFF(DAY, f.order_date, a.administration_date) BETWEEN 0 AND 90))
+"""
+INSERT = (
+    "INSERT INTO pres.recon_unit_match (match_rule, computed_at, administration_file_id, "
+    "administration_line, administration_date, clinic, patient_identifier, hcpcs_code, "
+    "administered_units, matched_units, match, patient_qualified, account_serves_clinic, "
+    "invoice_file_id, invoice_line, wholesaler, account_number, account_entity, invoice_number, "
+    "invoice_ndc, purchase_date, days_from_purchase) VALUES (" + ", ".join("?" * 22) + ")"
+)
+
+
+def read_lots(db: Database, opening: date) -> tuple[list[Lot], set[str]]:
+    """The 340B clinic purchases as lots, and every code they ever held."""
+    raw: list[Lot] = []
+    chains: dict[tuple, list] = defaultdict(list)
+    codes: set[str] = set()
+    for row in db.execute(LOTS, opening, CUT_OFF):
+        (file_id, line, wholesaler, account, entity, site, hcpcs, ndc, day, units, net, kind) = row[
+            :12
+        ]
+        invoice, order, original, invoice_date = row[12:]
+        if units and units > 0:
+            codes.add(hcpcs)
+        if wholesaler == "CuraScript":
+            key = (account, reference(original or invoice), ndc)
+            chains[key].append((invoice_date, file_id, line, kind, row))
+            continue
+        if not units:
+            continue
+        raw.append(
+            Lot(
+                file_id,
+                line,
+                wholesaler,
+                account,
+                entity,
+                site or "",
+                hcpcs,
+                ndc,
+                day,
+                Decimal(units),
+                invoice_number=invoice,
+                ref=reference(invoice),
+            )
+        )
+    lots = net_credits(raw)
+    for lines in chains.values():
+        sales = sorted(entry for entry in lines if entry[3] == "sale")
+        if not sales:
+            continue
+        row = sales[0][4]
+        net = row[10]
+        if not net or net <= 0:
+            continue
+        lots.append(
+            Lot(
+                row[0],
+                row[1],
+                row[2],
+                row[3],
+                row[4],
+                row[5] or "",
+                row[6],
+                row[7],
+                row[8],
+                Decimal(net),
+                invoice_number=row[12],
+                ref=reference(row[13]),
+            )
+        )
+    return lots, codes
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("--env-file", type=Path)
+    parser.add_argument("--opening", type=date.fromisoformat, default=date(2024, 10, 1))
+    parser.add_argument("--apply", action="store_true")
+    args = parser.parse_args()
+    if args.env_file:
+        load_env_file(args.env_file)
+    settings = SqlSettings.from_env()
+    print(f"unit match ({RULE}) on {settings.describe()}, purchases from {args.opening}")
+    with Database(settings) as db:
+        lots, codes = read_lots(db, args.opening)
+        supply = sum(lot.units for lot in lots)
+        fpcc = {(r[0], r[1]) for r in db.execute(FPCC, args.opening, CUT_OFF)}
+        named: dict[tuple, set[tuple]] = defaultdict(set)
+        for patient, word, day, wholesaler, account, ref in db.execute(NAMED):
+            named[(patient, word, day)].add((wholesaler, account, ref))
+        doses: list[Dose] = []
+        aside: list[tuple[Dose, str]] = []
+        for row in db.execute(DOSES, args.opening, CUT_OFF):
+            file_id, line, day, clinic, patient, word, hcpcs, units, q132, q281, _ndc = row
+            qualified = frozenset(e for e, q in (("STD891132", q132), ("STD891281", q281)) if q)
+            d = Dose(
+                file_id,
+                line,
+                day,
+                clinic,
+                patient,
+                word,
+                hcpcs or "",
+                Decimal(units or 0),
+                qualified,
+            )
+            if (file_id, line) in fpcc:
+                aside.append((d, FPCC_LOGISTICS))
+            elif not hcpcs or not units:
+                aside.append((d, NO_CODE))
+            elif hcpcs not in codes:
+                aside.append((d, NEVER_BOUGHT))
+            else:
+                doses.append(d)
+        matches = allocate(lots, doses, named)
+        matches += [Match(d, None, d.units, kind) for d, kind in aside]
+        report(matches, lots, supply)
+        if args.apply:
+            write(db, matches)
+            print("\n-> pres.recon_unit_match replaced")
+        else:
+            print("\nnothing written; add --apply to replace pres.recon_unit_match")
+    return 0
+
+
+def in_period(m: Match) -> bool:
+    return m.dose.day >= PERIOD_START
+
+
+def report(matches: list[Match], lots: list[Lot], supply: Decimal) -> None:
+    period = [m for m in matches if in_period(m)]
+    rows = Counter()
+    units: Counter = Counter()
+    for m in period:
+        rows[m.kind] += 1
+        units[m.kind] += m.units
+    total = sum(units.values()) or Decimal(1)
+    print(f"\nadministered units of the period by match ({len(period)} rows)")
+    for kind, n in sorted(units.items(), key=lambda kv: -kv[1]):
+        print(f"  {n:>14,.0f}  {100 * n / total:5.1f}%  {rows[kind]:>6} rows  {kind}")
+
+    # An infusion is one patient, brand and day. It is reconciled when every
+    # unit of its drug rows came from a purchase the patient is qualified for.
+    infusions: dict[tuple, list[Match]] = defaultdict(list)
+    for m in period:
+        infusions[(m.dose.patient, m.dose.word, m.dose.day)].append(m)
+    states = Counter()
+    by_entity = Counter()
+    for parts in infusions.values():
+        kinds = {p.kind for p in parts}
+        drug = [p for p in parts if p.kind not in (NO_CODE, NEVER_BOUGHT)]
+        if FPCC_LOGISTICS in kinds:
+            states["set aside: FPCC drug (logistics FPCC list)"] += 1
+        elif not drug:
+            states["set aside: only drugs never bought on a 340B account, or no code"] += 1
+        elif all(p.kind in (ORDER_LOG, QUALIFIED) and p.patient_qualified for p in drug):
+            states["reconciled"] += 1
+            by_entity[max(drug, key=lambda p: p.units).lot.entity] += 1
+        elif all(p.lot is not None for p in drug):
+            states["purchase assigned, with a finding"] += 1
+        elif any(p.lot is not None for p in drug):
+            states["partly without a purchase"] += 1
+        else:
+            states["no purchase"] += 1
+        del kinds
+    counted = sum(n for s, n in states.items() if not s.startswith("set aside"))
+    print(f"\ninfusions of the period ({len(infusions)})")
+    for state, n in states.most_common():
+        share = "" if state.startswith("set aside") else f"  {100 * n / counted:5.1f}%"
+        print(f"  {n:>6}{share}  {state}")
+    print("  reconciled, by the entity of the account:", dict(sorted(by_entity.items())))
+
+    findings = Counter()
+    for m in period:
+        if m.lot is not None and not (m.kind in (ORDER_LOG, QUALIFIED) and m.patient_qualified):
+            why = m.kind if m.kind != ORDER_LOG else f"{ORDER_LOG}, patient not qualified"
+            findings[(why, m.lot.entity, m.dose.clinic)] += m.units
+    print("\nunits assigned with a finding, by entity of the account and clinic")
+    for (why, entity, clinic), n in sorted(findings.items(), key=lambda kv: -kv[1])[:14]:
+        print(f"  {n:>14,.0f}  {entity}  {clinic}  {why}")
+
+    left: Counter = Counter()
+    held: Counter = Counter()
+    for lot in lots:
+        key = (lot.entity, "before the period" if lot.day < PERIOD_START else "in the period")
+        left[key] += lot.left
+        held[key] += lot.units
+    print(f"\npurchased units ({supply:,.0f}) and what no administration took")
+    for key in sorted(held, key=str):
+        print(f"  {key[0]}  bought {key[1]}: {held[key]:>12,.0f} units, {left[key]:>12,.0f} left")
+
+
+def write(db: Database, matches: list[Match]) -> None:
+    now: datetime = utc_now()
+    rows = []
+    for m in matches:
+        if not in_period(m):
+            continue
+        d, lot = m.dose, m.lot
+        rows.append(
+            (
+                RULE,
+                now,
+                d.file_id,
+                d.line,
+                d.day,
+                d.clinic,
+                d.patient,
+                d.hcpcs or None,
+                d.units,
+                m.units if lot is not None else Decimal(0),
+                m.kind,
+                m.patient_qualified,
+                m.account_serves_clinic,
+                lot.file_id if lot else None,
+                lot.line if lot else None,
+                lot.wholesaler if lot else None,
+                lot.account if lot else None,
+                lot.entity if lot else None,
+                lot.invoice_number if lot else None,
+                lot.ndc if lot else None,
+                lot.day if lot else None,
+                (d.day - lot.day).days if lot else None,
+            )
+        )
+    with db.transaction() as cursor:
+        cursor.execute("DELETE FROM pres.recon_unit_match")
+        cursor.fast_executemany = True
+        for start in range(0, len(rows), 5000):
+            cursor.executemany(INSERT, rows[start : start + 5000])
+    print(f"\n{len(rows)} rows")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -432,6 +432,45 @@ CREATE TABLE meta.recon_signoff (
     reopened_by    NVARCHAR(128)  NULL
 );
 
+-- The unit match: what scripts/reconcile_units.py computed (developer,
+-- 2026-12-08). One row per administration row of the period and purchase
+-- line it was assigned units from, and one row for units that found no
+-- purchase. A mart, not a ledger: every run replaces it whole, and
+-- match_rule and computed_at say which rule and when (reconcile.units).
+--   administration_file_id, administration_line  the row in
+--                     pres.event_administration (source_file_id, line_number)
+--   administered_units  the units of the administration row, repeated on
+--                     each of its rows here
+--   matched_units     the units this purchase line gave - 0 without one
+--   match             how the purchase was chosen, or why there is none
+--   invoice_file_id, invoice_line  the line in pres.event_purchase
+IF OBJECT_ID('pres.recon_unit_match') IS NULL
+CREATE TABLE pres.recon_unit_match (
+    unit_match_id           BIGINT IDENTITY(1,1) PRIMARY KEY,
+    match_rule              NVARCHAR(40)   NOT NULL,
+    computed_at             DATETIME2(3)   NOT NULL,
+    administration_file_id  BIGINT         NOT NULL,
+    administration_line     INT            NOT NULL,
+    administration_date     DATE           NOT NULL,
+    clinic                  NVARCHAR(100)  NULL,
+    patient_identifier      NVARCHAR(100)  NULL,
+    hcpcs_code              NVARCHAR(20)   NULL,
+    administered_units      DECIMAL(18,4)  NOT NULL,
+    matched_units           DECIMAL(18,4)  NOT NULL,
+    match                   NVARCHAR(100)  NOT NULL,
+    patient_qualified       BIT            NULL,
+    account_serves_clinic   BIT            NULL,
+    invoice_file_id         BIGINT         NULL,
+    invoice_line            INT            NULL,
+    wholesaler              NVARCHAR(40)   NULL,
+    account_number          BIGINT         NULL,
+    account_entity          NVARCHAR(40)   NULL,
+    invoice_number          NVARCHAR(100)  NULL,
+    invoice_ndc             CHAR(11)       NULL,
+    purchase_date           DATE           NULL,
+    days_from_purchase      INT            NULL
+);
+
 -- Rows that would not parse, kept whole so they can be corrected and replayed
 -- without going back to the source file. Never carries a prohibited column.
 -- The persisted form of ingest.reader.QuarantinedRow. The row is also in
@@ -529,7 +568,7 @@ def meta_statements() -> list[str]:
     batch at a time, and a failure part way through a blob leaves a half-built
     schema with no clear way to tell what applied.
 
-    Returns the six ``CREATE SCHEMA`` guards, the eight tables, the guarded
+    Returns the six ``CREATE SCHEMA`` guards, the nine tables, the guarded
     column additions for tables that were live before those columns existed,
     the file-identity constraint repair, and two indexes, in dependency order.
     """

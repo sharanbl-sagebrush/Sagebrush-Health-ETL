@@ -1000,3 +1000,30 @@ the end, one bullet per day or event, as before.
   both jobs run the image with the scoped spec. Confirmed with the
   developer: FPCC drug is marked from finance's workbook
   (`finance.fee_analysis.bb_data`), not from these sheets
+
+- **2026-12-08 (night): administrations are matched to purchases in
+  billing units.** The developer's idea: open each wholesaler invoice
+  line into the units it holds and let every dispense take what it
+  used; the target is 90% of dispenses reconciled. Built as a computed
+  step, not a view (`reconcile.units`, `scripts/reconcile_units.py`,
+  result in the table `pres.recon_unit_match`, replaced whole on each
+  run): an administration row takes units of its billing code first
+  from the invoice the order log names for that patient, then from the
+  latest purchase before its day under an entity the patient is
+  qualified for, then under another entity (a finding), then from a
+  purchase dated up to seven days after (a finding). A lot gives no
+  more than it holds. Purchases from 2024-10-01 stand in as opening
+  stock and administrations from the same date consume them. 152
+  infusions the logistics FPCC sheets answer are set aside as FPCC's
+  drug. First run, period 2025-01-01..2026-10-20: of 1,166,452
+  administered units 37.0% came from the invoice the log names, 38.6%
+  from another purchase the patient qualifies for, 13.7% from a
+  purchase under an entity the patient is not qualified for, 1.9% from
+  a purchase dated on or after, 6.0% found none, 2.1% FPCC. Of 6,660
+  drug infusions (patient, brand, day; 5,777 more are only drugs never
+  bought on a 340B account) 4,870 reconcile (73.1%; it was 28% by
+  order lines alone), 1,175 have a purchase with a finding, 615 lack
+  one. The not-qualified units are mostly patients on neither
+  entity's list on that day (heaviest in January and February 2025)
+  and patients qualified under STD891132 served from STD891281 stock.
+  627 tests
