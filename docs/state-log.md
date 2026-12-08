@@ -992,3 +992,11 @@ the end, one bullet per day or event, as before.
   both waiting for the developer: the rebuild that restores the 323
   rows (dry run: retired 1,312, inserted 1,635) and an image with the
   corrected spec, without which the next snapshot flips them again
+
+- **2026-12-08 (evening): the FPCC order sheets are restored and the
+  image is `5edeb3e`.** On the developer's word: `rebuild.py --apply`
+  on `logistics.buybill.fpcc_orders` (retired 1,312, inserted 1,635)
+  left 1,312 rows of `FPCC 2025` and 323 of `FPCC 2026` current, and
+  both jobs run the image with the scoped spec. Confirmed with the
+  developer: FPCC drug is marked from finance's workbook
+  (`finance.fee_analysis.bb_data`), not from these sheets
