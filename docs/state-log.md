@@ -915,3 +915,25 @@ the end, one bullet per day or event, as before.
   the first half of 2025 and not in the log: $2.96M, of which $2.03M
   (169 lines) was sold at a price that is not a 340B price from the
   start, never corrected. 606 tests
+
+- **2026-12-07 (night): a reconciliation month can be signed off.**
+  Developer: one calendar month to begin with. The order log is a live
+  sheet; `meta.recon_signoff` holds one row per signed-off month and
+  `pres.event_order` now reads `curated` directly: an open month's
+  current rows, a signed-off month's rows as they stood at the
+  sign-off (`created_at <= signed_off_at < superseded_at`). A line
+  belongs to the month of its order date. What was written or removed
+  since is in `pres.recon_order_log_change`, which nothing reads but a
+  person. `scripts/sign_off.py` lists, signs off and reopens; a
+  reopened sign-off stays as a record. No month is signed off yet:
+  the views return what they did (9,411 order lines, 6,372
+  administered). Known limit: a rebuild of the order log source
+  re-creates its rows with a new `created_at`, so a signed-off month
+  would have to be signed off again after one. Also found: 154 lines
+  ($1,931,304.94, 1,355 packages) of one Bristol NDC billed at list on
+  CuraScript 0120095824 on 2025-04-02..15 stand beside 153 credits
+  (-$606,502.64, 1,352 packages) at the 340B price on 2025-03-31..04-02.
+  Neither side names an original invoice or shares an order number
+  with any sale in the report, which starts 2024-08-06: a rebill of
+  drug bought before the report begins, not linked by CuraScript.
+  The image went to `7f01d93` on the developer's word. 608 tests

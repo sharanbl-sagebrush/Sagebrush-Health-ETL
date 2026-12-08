@@ -13,7 +13,7 @@ class TestEventStatements:
 
     def test_one_guarded_statement_per_view(self):
         statements = event_statements()
-        assert len(statements) == len(EVENT_VIEWS) == 11
+        assert len(statements) == len(EVENT_VIEWS) == 12
         for (name, (needs, _body)), sql in zip(EVENT_VIEWS.items(), statements, strict=True):
             assert sql.startswith("IF OBJECT_ID(")
             assert f"CREATE OR ALTER VIEW {name} AS" in sql
@@ -27,7 +27,7 @@ class TestEventStatements:
 
     def test_every_object_a_view_reads_is_in_its_guard(self):
         for _name, (needs, body) in EVENT_VIEWS.items():
-            read = set(re.findall(r"(?:FROM|JOIN)\s+((?:pres|typed|meta)\.\w+)", body))
+            read = set(re.findall(r"(?:FROM|JOIN)\s+((?:pres|typed|curated|meta)\.\w+)", body))
             assert read <= set(needs)
 
     def test_the_crosswalk_quarter_is_the_one_the_file_is_named_for(self):
@@ -92,13 +92,42 @@ class TestEventStatements:
         of the archive with no order date is kept: nothing else holds it."""
         needs, body = EVENT_VIEWS["pres.event_order"]
         assert set(needs) == {
-            "pres.logistics_buybill_orders",
-            "pres.logistics_buybill_orders_archive",
+            "curated.logistics_buybill_orders",
+            "curated.logistics_buybill_orders_archive",
+            "meta.recon_signoff",
             "pres.reference_entity_account_map",
         }
-        assert "WHERE a.order_date IS NULL OR a.order_date < '2026-01-01'" in body
-        # the current workbook is not filtered
-        assert body.count("WHERE") == 1
+        assert "AND (a.order_date IS NULL OR a.order_date < '2026-01-01')" in body
+        # the current workbook is not filtered by date
+        assert body.count("order_date < '2026-01-01'") == 1
+
+    def test_a_signed_off_month_reads_the_log_as_it_stood(self):
+        """Developer, 2026-12-07: the log is a live sheet. An open month reads
+        the current rows; a signed-off month reads the rows current at the
+        sign-off, whatever was edited since. A withdrawn sign-off is no
+        sign-off. Both workbooks follow the rule."""
+        _needs, body = EVENT_VIEWS["pres.event_order"]
+        assert "FROM meta.recon_signoff AS s WHERE s.reopened_at IS NULL" in body
+        for a in ("n", "a"):
+            assert (
+                f"LEFT JOIN so ON {a}.order_date BETWEEN so.period_start AND so.period_end" in body
+            )
+            assert f"(so.period_start IS NULL AND {a}.superseded_by IS NULL)" in body
+            assert f"{a}.created_at <= so.signed_off_at" in body
+            assert f"({a}.superseded_at IS NULL OR {a}.superseded_at > so.signed_off_at)" in body
+
+    def test_edits_after_a_sign_off_are_listed_not_read(self):
+        """A row written since, still current, and a row that was current at
+        the sign-off and is not any more. A version that came and went after
+        the sign-off is neither."""
+        names = list(EVENT_VIEWS)
+        needs, body = EVENT_VIEWS["pres.recon_order_log_change"]
+        assert "pres.recon_order_log_change" not in EVENT_VIEWS["pres.recon_order_link"][0]
+        assert names.index("pres.recon_order_log_change") > names.index("pres.event_order")
+        assert "meta.recon_signoff" in needs
+        assert "INNER JOIN so ON v.order_date BETWEEN so.period_start AND so.period_end" in body
+        assert "(v.created_at > so.signed_off_at AND v.superseded_by IS NULL)" in body
+        assert "(v.created_at <= so.signed_off_at AND v.superseded_at > so.signed_off_at)" in body
 
     def test_an_order_line_is_linked_to_its_invoice_and_its_administration(self):
         """The log's number is the invoice number, at CuraScript the order

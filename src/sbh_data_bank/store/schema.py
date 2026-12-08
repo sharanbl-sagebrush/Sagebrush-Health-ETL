@@ -410,6 +410,28 @@ CREATE TABLE meta.spec_check (
     files_changed  INT            NOT NULL
 );
 
+-- One row per sign-off of a reconciliation period, a calendar month
+-- (developer, 2026-12-07). The order log is a live sheet the logistics team
+-- keeps editing: an open period reads its latest copy, a signed-off period
+-- reads the rows that were current at signed_off_at, and what was written
+-- or removed since is listed in pres.recon_order_log_change. Written by
+-- scripts/sign_off.py only.
+--   signed_off_at  UTC, the clock the ledger's created_at is written on
+--   reopened_*     set when the sign-off is withdrawn - the row stays as the
+--                  record and the period reads the latest copy again
+IF OBJECT_ID('meta.recon_signoff') IS NULL
+CREATE TABLE meta.recon_signoff (
+    signoff_id     BIGINT IDENTITY(1,1) PRIMARY KEY,
+    tenant_id      NVARCHAR(64)   NOT NULL,
+    period_start   DATE           NOT NULL,
+    period_end     DATE           NOT NULL,
+    signed_off_at  DATETIME2(3)   NOT NULL,
+    signed_off_by  NVARCHAR(128)  NOT NULL,
+    note           NVARCHAR(1000) NULL,
+    reopened_at    DATETIME2(3)   NULL,
+    reopened_by    NVARCHAR(128)  NULL
+);
+
 -- Rows that would not parse, kept whole so they can be corrected and replayed
 -- without going back to the source file. Never carries a prohibited column.
 -- The persisted form of ingest.reader.QuarantinedRow. The row is also in
@@ -507,7 +529,7 @@ def meta_statements() -> list[str]:
     batch at a time, and a failure part way through a blob leaves a half-built
     schema with no clear way to tell what applied.
 
-    Returns the six ``CREATE SCHEMA`` guards, the seven tables, the guarded
+    Returns the six ``CREATE SCHEMA`` guards, the eight tables, the guarded
     column additions for tables that were live before those columns existed,
     the file-identity constraint repair, and two indexes, in dependency order.
     """

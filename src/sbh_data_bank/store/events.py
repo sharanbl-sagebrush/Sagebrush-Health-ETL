@@ -887,8 +887,33 @@ LEFT HASH JOIN ath
     ON ath.dob = a.patient_dob AND ath.name_key = {_name_key("a.patient_name")}
 """
 
-_ORDERS = "pres.logistics_buybill_orders"
-_ORDERS_ARCHIVE = "pres.logistics_buybill_orders_archive"
+# The order log is read from `curated`, not from its current view: a period
+# that has been signed off reads the rows that were current at the sign-off.
+_ORDERS = "curated.logistics_buybill_orders"
+_ORDERS_ARCHIVE = "curated.logistics_buybill_orders_archive"
+_SIGNOFF = "meta.recon_signoff"
+_ORDER_LOG_CHANGE = "pres.recon_order_log_change"
+
+# The sign-offs in force: one row per signed-off month, none for an open one.
+_SIGNED_OFF = (
+    "SELECT s.period_start, s.period_end, s.signed_off_at, s.signed_off_by"
+    f" FROM {_SIGNOFF} AS s WHERE s.reopened_at IS NULL"
+)
+
+
+def _as_signed_off(alias: str) -> str:
+    """Which version of an order line is read (developer, 2026-12-07): in an
+    open month the current one, in a signed-off month the one that was
+    current at the sign-off. A line belongs to the month of its order date;
+    a line with no order date is always open."""
+    a = alias
+    return (
+        f"LEFT JOIN so ON {a}.order_date BETWEEN so.period_start AND so.period_end\n"
+        f"    WHERE ((so.period_start IS NULL AND {a}.superseded_by IS NULL)\n"
+        f"        OR (so.period_start IS NOT NULL AND {a}.created_at <= so.signed_off_at\n"
+        f"            AND ({a}.superseded_at IS NULL OR {a}.superseded_at > so.signed_off_at)))"
+    )
+
 
 #: The first order date the current workbook answers for. January and
 #: February 2026 are in both workbooks; from this date the archive is not read.
@@ -911,19 +936,24 @@ def _first_word(expr: str) -> str:
 # according to the wholesaler. The covered entity is the account's on the
 # order date, from the same map the purchases use.
 _ORDER = f"""
-WITH o AS (
+WITH so AS (
+    {_SIGNED_OFF}
+),
+o AS (
     SELECT 'logistics.buybill.orders' AS source_key, n.wholesaler, n.account_number,
         n.order_date, n.order_number, n.clinic_name, n.product_name, n.quantity, n.arrival,
         n.invoice_number, n.patient_name, n.patient_number, n.encounter_number,
         n.source_file_id, n.line_number
     FROM {_ORDERS} AS n
+    {_as_signed_off("n")}
     UNION ALL
     SELECT 'logistics.buybill.orders_archive', a.wholesaler, a.account_number,
         a.order_date, a.order_number, a.clinic_name, a.product_name, a.quantity, a.arrival,
         a.invoice_number, a.patient_name, CAST(NULL AS NVARCHAR(1000)),
         CAST(NULL AS NVARCHAR(1000)), a.source_file_id, a.line_number
     FROM {_ORDERS_ARCHIVE} AS a
-    WHERE a.order_date IS NULL OR a.order_date < '{_ORDER_LOG_HANDOVER}'
+    {_as_signed_off("a")}
+        AND (a.order_date IS NULL OR a.order_date < '{_ORDER_LOG_HANDOVER}')
 ),
 k AS (
     SELECT o.*, UPPER(LTRIM(RTRIM(o.wholesaler))) AS w,
@@ -957,6 +987,42 @@ LEFT JOIN {_ACCOUNT_MAP} AS m
     AND TRY_CAST(m.account_number AS BIGINT) = n.account
     AND (m.effective_from IS NULL OR n.order_date >= m.effective_from)
     AND (m.effective_to IS NULL OR n.order_date <= m.effective_to)
+"""
+
+# What happened to a signed-off month's order lines after the sign-off. The
+# reconciliation does not read these rows; a person does. An edited line is
+# two rows here: the version that was removed and the one written in its
+# place (the log has no line identifier to pair them by).
+_ORDER_LOG_CHANGE_BODY = f"""
+WITH so AS (
+    {_SIGNED_OFF}
+),
+v AS (
+    SELECT 'logistics.buybill.orders' AS source_key, n.wholesaler, n.account_number,
+        n.order_date, n.order_number, n.clinic_name, n.product_name, n.quantity, n.arrival,
+        n.invoice_number, n.patient_name, n.as_of, n.created_at, n.superseded_at,
+        n.superseded_by, n.supersede_reason, n.source_file_id, n.line_number
+    FROM {_ORDERS} AS n
+    UNION ALL
+    SELECT 'logistics.buybill.orders_archive', a.wholesaler, a.account_number,
+        a.order_date, a.order_number, a.clinic_name, a.product_name, a.quantity, a.arrival,
+        a.invoice_number, a.patient_name, a.as_of, a.created_at, a.superseded_at,
+        a.superseded_by, a.supersede_reason, a.source_file_id, a.line_number
+    FROM {_ORDERS_ARCHIVE} AS a
+    WHERE a.order_date < '{_ORDER_LOG_HANDOVER}'
+)
+SELECT so.period_start, so.period_end, so.signed_off_at, so.signed_off_by,
+    CASE WHEN v.created_at > so.signed_off_at THEN 'written after the sign-off'
+         ELSE 'removed after the sign-off' END AS change,
+    CASE WHEN v.created_at > so.signed_off_at THEN v.created_at
+         ELSE v.superseded_at END AS changed_at,
+    v.source_key, v.wholesaler, v.account_number, v.order_date, v.order_number,
+    v.clinic_name, v.product_name, v.quantity, v.arrival, v.invoice_number, v.patient_name,
+    v.as_of, v.supersede_reason, v.source_file_id, v.line_number
+FROM v
+INNER JOIN so ON v.order_date BETWEEN so.period_start AND so.period_end
+WHERE (v.created_at > so.signed_off_at AND v.superseded_by IS NULL)
+    OR (v.created_at <= so.signed_off_at AND v.superseded_at > so.signed_off_at)
 """
 
 _ORDER_LINK = "pres.recon_order_link"
@@ -1269,7 +1335,8 @@ EVENT_VIEWS: dict[str, tuple[tuple[str, ...], str]] = {
         ),
         _CLAIM,
     ),
-    "pres.event_order": ((_ORDERS, _ORDERS_ARCHIVE, _ACCOUNT_MAP), _ORDER),
+    "pres.event_order": ((_ORDERS, _ORDERS_ARCHIVE, _SIGNOFF, _ACCOUNT_MAP), _ORDER),
+    _ORDER_LOG_CHANGE: ((_ORDERS, _ORDERS_ARCHIVE, _SIGNOFF), _ORDER_LOG_CHANGE_BODY),
     # Before the administrations, which read it.
     _FPCC_MATCH: (
         (
