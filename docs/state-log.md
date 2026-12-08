@@ -977,3 +977,18 @@ the end, one bullet per day or event, as before.
   $2,040,695.05 and $86,154.23. Two accounts with no stated program
   (0120089566, 0120093176) also took 340B-priced credits in those
   days. Image `b3aee6b` deployed on the developer's word. 612 tests
+
+- **2026-12-08: the SharePoint pull works, and the two FPCC sheets
+  stopped retiring each other in the spec.** With image `b3aee6b` a
+  run started by hand took the first snapshot
+  (`12082026/2026 - Logistics.xlsx`, 615,565 bytes): the order log
+  inserted 2 lines, kept 4,299 and retired 3. The FPCC order log is
+  one workbook read as two deliveries, one per sheet, with vanish on
+  and no scope: at the first new as-of the 2025 sheet retired the 2026
+  sheet's rows and the 2026 sheet in turn retired the 2025 rows it did not hold, leaving
+  1,312 rows of `FPCC 2025` current and the 323 of `FPCC 2026` retired.
+  The spec now declares `vanish_scope: [sheet_name]`. No event view
+  reads this source, so no reconciliation figure moved. NOT YET DONE,
+  both waiting for the developer: the rebuild that restores the 323
+  rows (dry run: retired 1,312, inserted 1,635) and an image with the
+  corrected spec, without which the next snapshot flips them again

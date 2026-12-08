@@ -42,6 +42,10 @@ on_missing_column: warn
 event_date: as_of
 coverage: as_of
 vanish: true
+# One workbook is two deliveries, one per sheet, and a sheet speaks only for
+# itself: without the scope the 2025 sheet retired the 2026 sheet's 323 rows
+# on the first snapshot with a new as-of (2026-12-08).
+vanish_scope: [sheet_name]
 
 variants:
   - name: fpcc_orders
