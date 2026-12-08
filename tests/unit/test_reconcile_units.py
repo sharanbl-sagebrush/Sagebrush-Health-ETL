@@ -7,6 +7,9 @@ from decimal import Decimal
 
 from sbh_data_bank.reconcile import (
     BOUGHT_AFTER,
+    BY_ATHENA,
+    BY_CLINIC,
+    BY_LIST,
     NO_PURCHASE,
     NOT_QUALIFIED,
     ORDER_LOG,
@@ -25,8 +28,19 @@ def lot(line, day, units, *, entity="STD891132", site="NV + SC", account=1, ref=
     return Lot(1, line, "ABC", account, entity, site, "J1", ndc, day, D(units), ref=ref)
 
 
-def dose(line, day, units, *, clinic="NV", patient="p1", qualified=("STD891132",)):
-    return Dose(2, line, day, clinic, patient, "DRUG", "J1", D(units), frozenset(qualified))
+def dose(line, day, units, *, clinic="NV", patient="p1", qualified=("STD891132",), athena=()):
+    return Dose(
+        2,
+        line,
+        day,
+        clinic,
+        patient,
+        "DRUG",
+        "J1",
+        D(units),
+        frozenset(qualified),
+        frozenset(athena),
+    )
 
 
 JAN = date(2025, 1, 10)
@@ -39,7 +53,7 @@ class TestAllocate:
         lots = [lot(1, date(2025, 1, 2), 50), lot(2, date(2025, 1, 9), 50)]
         (m,) = allocate(lots, [dose(1, JAN, 30)])
         assert (m.lot.line, m.units, m.kind) == (2, D(30), QUALIFIED)
-        assert m.patient_qualified and m.account_serves_clinic
+        assert m.patient_qualified and m.account_serves_clinic and m.qualified_by == BY_LIST
 
     def test_a_lot_gives_no_more_than_it_holds(self):
         lots = [lot(1, date(2025, 1, 2), 50), lot(2, date(2025, 1, 9), 20)]
@@ -80,7 +94,7 @@ class TestAllocate:
     def test_std06489_has_no_list_and_qualifies_at_ct(self):
         lots = [lot(1, date(2025, 1, 2), 50, entity="STD06489", site="CT")]
         (m,) = allocate(lots, [dose(1, JAN, 30, clinic="CT", qualified=())])
-        assert m.kind == QUALIFIED
+        assert m.kind == QUALIFIED and m.qualified_by == BY_CLINIC
         lots = [lot(1, date(2025, 1, 2), 50, entity="STD06489", site="CT")]
         (m,) = allocate(lots, [dose(1, JAN, 30, clinic="NV", qualified=())])
         assert m.kind == NOT_QUALIFIED
@@ -95,6 +109,28 @@ class TestAllocate:
         lots = [lot(1, date(2025, 1, 12), 50), lot(2, date(2025, 3, 1), 50)]
         matches = allocate(lots, [dose(1, JAN, 80)])
         assert [(m.kind, m.units) for m in matches] == [(BOUGHT_AFTER, D(50)), (NO_PURCHASE, D(30))]
+
+    def test_a_purchase_dated_on_the_day_or_the_next_is_as_good_as_one_before(self):
+        """Developer, 2026-12-08: yes, as long as the patient is qualified.
+        One dated before is still taken first."""
+        lots = [lot(1, JAN, 20), lot(2, date(2025, 1, 11), 20), lot(3, date(2025, 1, 3), 20)]
+        matches = allocate(lots, [dose(1, JAN, 60)])
+        assert [(m.lot.line, m.kind) for m in matches] == [
+            (3, QUALIFIED),
+            (1, QUALIFIED),
+            (2, QUALIFIED),
+        ]
+        (m,) = allocate([lot(1, date(2025, 1, 12), 20)], [dose(1, JAN, 20)])
+        assert m.kind == BOUGHT_AFTER
+
+    def test_athena_qualifies_a_patient_the_work_list_missed_and_says_so(self):
+        """Developer, 2026-12-08: the work lists are kept by hand."""
+        lots = [lot(1, date(2025, 1, 2), 50, entity="STD891281")]
+        (m,) = allocate(lots, [dose(1, JAN, 30, qualified=(), athena=("STD891281",))])
+        assert (m.kind, m.patient_qualified, m.qualified_by) == (QUALIFIED, True, BY_ATHENA)
+        lots = [lot(1, date(2025, 1, 2), 50, entity="STD891132")]
+        (m,) = allocate(lots, [dose(1, JAN, 30, qualified=(), athena=("STD891281",))])
+        assert (m.kind, m.qualified_by) == (NOT_QUALIFIED, None)
 
     def test_another_billing_code_is_another_drug(self):
         other = Lot(1, 1, "ABC", 1, "STD891132", "NV", "J2", "9", date(2025, 1, 2), D(50))

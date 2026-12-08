@@ -16,16 +16,19 @@ ASSIGNED by rule, and the rule is here in one place:
   1. the invoice the logistics team's order log names for that patient,
      drug and day (``ORDER_LOG``): the one place that says which account
      bought one patient's drug;
-  2. a lot bought before the day, under an entity the patient is qualified
-     for, on an account that buys for the dose's clinic (``QUALIFIED``);
+  2. a lot bought before the day, or on it or the day after (developer,
+     2026-12-08: acceptable "as long as that patient is qualified"; an
+     invoice is dated when it is billed, not when the drug arrived), under
+     an entity the patient is qualified for, on an account that buys for
+     the dose's clinic (``QUALIFIED``);
   3. the same on an account of another clinic (``QUALIFIED``, with
      ``account_serves_clinic`` false);
   4. a lot bought before the day under an entity the patient is NOT
      qualified for (``NOT_QUALIFIED``): the drug is found, the patient is
      the finding;
-  5. a lot dated on the day or up to ``AFTER_DAYS`` later
-     (``BOUGHT_AFTER``): the stock on the shelf at the start is not in the
-     wholesaler reports, so some drug is given before any purchase we hold.
+  5. a lot dated two to ``AFTER_DAYS`` days later (``BOUGHT_AFTER``): the
+     stock on the shelf at the start is not in the wholesaler reports, so
+     some drug is given before any purchase we hold.
 
 * Within one of those, the latest lot before the day is taken first
   (developer, 2026-12-04: "assign the invoice from the day before the
@@ -33,9 +36,19 @@ ASSIGNED by rule, and the rule is here in one place:
   it holds. Doses are served in date order.
 * What no lot can give stays on the dose as ``NO_PURCHASE``.
 
-Qualified means: on the entity's qualification list on that day for
-STD891132 and STD891281; given at the CT clinic for STD06489, which has no
-list (developer, 2026-12-07).
+Qualified means, and ``qualified_by`` says which:
+
+* ``qualification list``: on the entity's work list on that day (STD891132
+  and STD891281);
+* ``CT clinic``: given at the CT clinic, for STD06489, which has no list
+  (developer, 2026-12-07);
+* ``Athena``: not on the entity's work list that day, but on the Athena
+  eligibility list in a department of that entity with an oldest
+  qualifying event in the eighteen months before the day (developer,
+  2026-12-08: "technically all the patients present in Athena are
+  qualified"; the work lists are kept by hand and miss people). A work
+  list is preferred to Athena only in what the row says, not in which lot
+  is taken.
 
 Pure functions over plain records: no database here, so the rule is tested
 without one. ``scripts/reconcile_units.py`` reads the two sides and writes
@@ -53,11 +66,15 @@ from decimal import Decimal
 __all__ = [
     "AFTER_DAYS",
     "BOUGHT_AFTER",
+    "BY_ATHENA",
+    "BY_CLINIC",
+    "BY_LIST",
     "NOT_QUALIFIED",
     "NO_PURCHASE",
     "ORDER_LOG",
     "QUALIFIED",
     "RULE",
+    "SAME_DAYS",
     "Dose",
     "Lot",
     "Match",
@@ -67,16 +84,23 @@ __all__ = [
 ]
 
 #: The version of the rule, written on every row it produces.
-RULE = "units-1"
+RULE = "units-2"
 
+#: A purchase dated on the day or this many days after it is as good as one
+#: dated before.
+SAME_DAYS = 1
 #: How long after the administration a purchase may be dated and still be
 #: assigned to it, flagged.
 AFTER_DAYS = 7
 
+BY_LIST = "qualification list"
+BY_CLINIC = "CT clinic"
+BY_ATHENA = "Athena"
+
 ORDER_LOG = "invoice named by the order log"
 QUALIFIED = "bought before, patient qualified under the entity"
 NOT_QUALIFIED = "bought before, patient not qualified under the entity"
-BOUGHT_AFTER = "purchase dated on or after the administration"
+BOUGHT_AFTER = "purchase dated after the administration"
 NO_PURCHASE = "no purchase left for this drug"
 
 ZERO = Decimal(0)
@@ -122,7 +146,8 @@ class Dose:
     word: str  # the brand, as the order log names it
     hcpcs: str
     units: Decimal
-    qualified: frozenset[str]  # the entities' HRSA ids
+    qualified: frozenset[str]  # the entities whose work list has the patient that day
+    athena: frozenset[str] = frozenset()  # the entities Athena qualifies them for
 
 
 @dataclass(frozen=True)
@@ -135,6 +160,7 @@ class Match:
     kind: str
     patient_qualified: bool | None = None
     account_serves_clinic: bool | None = None
+    qualified_by: str | None = None
 
 
 def net_credits(lots: Iterable[Lot]) -> list[Lot]:
@@ -166,10 +192,18 @@ def net_credits(lots: Iterable[Lot]) -> list[Lot]:
     return kept
 
 
+def _qualified_by(dose: Dose, lot: Lot) -> str | None:
+    if lot.entity in dose.qualified:
+        return BY_LIST
+    if lot.entity == "STD06489" and dose.clinic == "CT":
+        return BY_CLINIC
+    if lot.entity in dose.athena:
+        return BY_ATHENA
+    return None
+
+
 def _qualifies(dose: Dose, lot: Lot) -> bool:
-    if lot.entity == "STD06489":
-        return dose.clinic == "CT"
-    return lot.entity in dose.qualified
+    return _qualified_by(dose, lot) is not None
 
 
 def _serves(dose: Dose, lot: Lot) -> bool:
@@ -181,7 +215,7 @@ def _tier(dose: Dose, lot: Lot, named: set[tuple]) -> tuple[int, str] | None:
     may not take from it."""
     if (lot.wholesaler, lot.account, lot.ref) in named and lot.ref:
         return 1, ORDER_LOG
-    if lot.day < dose.day:
+    if (lot.day - dose.day).days <= SAME_DAYS:
         if _qualifies(dose, lot):
             return (2 if _serves(dose, lot) else 3), QUALIFIED
         return 4, NOT_QUALIFIED
@@ -216,17 +250,19 @@ def allocate(
             tier = _tier(dose, lot, refs)
             if tier is None:
                 continue
-            # Before the day: the latest first. On or after it: the nearest.
-            distance = abs((dose.day - lot.day).days)
-            ranked.append((tier[0], distance, lot.file_id, lot.line, tier[1], lot))
-        ranked.sort(key=lambda r: r[:4])
-        for _tier_no, _distance, _file, _line, kind, lot in ranked:
+            # Before the day: the latest first. On or after it: the nearest,
+            # and only once nothing before it is left.
+            days = (lot.day - dose.day).days
+            ranked.append((tier[0], days >= 0, abs(days), lot.file_id, lot.line, tier[1], lot))
+        ranked.sort(key=lambda r: r[:5])
+        for _tier_no, _after, _distance, _file, _line, kind, lot in ranked:
             if want <= 0:
                 break
             taken = min(lot.left, want)
             lot.left -= taken
             want -= taken
-            matches.append(Match(dose, lot, taken, kind, _qualifies(dose, lot), _serves(dose, lot)))
+            by = _qualified_by(dose, lot)
+            matches.append(Match(dose, lot, taken, kind, by is not None, _serves(dose, lot), by))
         if want > 0:
             matches.append(Match(dose, None, want, NO_PURCHASE))
     return matches

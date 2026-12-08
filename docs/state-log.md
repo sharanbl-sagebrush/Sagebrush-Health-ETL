@@ -1027,3 +1027,27 @@ the end, one bullet per day or event, as before.
   entity's list on that day (heaviest in January and February 2025)
   and patients qualified under STD891132 served from STD891281 stock.
   627 tests
+
+- **2026-12-08 (late night): the unit match starts in January 2025,
+  Athena can qualify a patient, and a purchase dated on the day or the
+  next counts (rule `units-2`).** The developer's three decisions.
+  (1) No purchase of 2024 stands in as opening stock: "we need it from
+  2025 January"; HRSA asks for the last six months and goes back only
+  on a deficiency. (2) A patient the entity's work list does not hold
+  that day is qualified by Athena when their department is one of that
+  entity and their oldest qualifying event is in the eighteen months
+  before the day ("technically all the patients present in Athena are
+  qualified"; the work lists are kept by hand); the row says
+  `qualified_by` = `Athena`. (3) A purchase dated on the day or the day
+  after is as good as one before, for a qualified patient. Result: of
+  6,624 drug infusions 4,782 reconcile (72.2%), 945 have a purchase
+  with a finding, 897 lack one in whole or part. By units 70.0% go to
+  a qualified patient from a purchase in time (list 835,877, Athena
+  17,938, CT clinic 17,210), 7.1% to a patient not qualified under the
+  entity, 7.3% from a purchase dated two to seven days after, 12.6%
+  find none. Athena adds little because most of the patients on
+  neither list have an oldest qualifying event more than eighteen
+  months back (about 100,000 units). By quarter the share reconciled
+  is 41%, 59%, 39%, 76% in 2025 and 85%, 87%, 88% in the first three
+  quarters of 2026: the gap is 2025, its first quarter for want of the
+  2024 stock and its third around the STD06489 pause. 629 tests

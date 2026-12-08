@@ -12,12 +12,15 @@ whatever units found no purchase.
 What stands on each side:
 
 * Purchases: the clinic accounts' 340B lines from ``pres.recon_purchase_order``
-  whose purchase date is from ``--opening`` (default 2024-10-01) to the
-  cut-off. A CuraScript chain is one lot of its net units on its first sale
-  line; an ABC or Cardinal return is taken off the latest earlier purchase
-  of that account and NDC. Purchases before the period stand in as the
-  stock the period opened with, and administrations from the same date
-  consume them, so January 2025 does not open on an empty shelf.
+  whose purchase date is from ``--opening`` to the cut-off. A CuraScript
+  chain is one lot of its net units on its first sale line; an ABC or
+  Cardinal return is taken off the latest earlier purchase of that account
+  and NDC. The opening is the first day of the period (developer,
+  2026-12-08: "we need it from 2025 January"; HRSA asks for the last six
+  months and goes further back only on a deficiency), so nothing bought in
+  2024 is assigned and the first infusions of January 2025 find an empty
+  shelf. An earlier ``--opening`` lets earlier purchases stand in as the
+  opening stock, with the administrations from that date consuming them.
 * Administrations: buy-and-bill rows whose patient is on the Athena
   qualification list and whose drug was not FPCC's (``drug_source`` =
   ``340B``). A row that the logistics team's FPCC sheets answer (same
@@ -102,12 +105,30 @@ WHERE a.inventory_type = 'Buy & Bill' AND a.drug_source = '340B'
         OR (f.infusion_date IS NULL
             AND DATEDIFF(DAY, f.order_date, a.administration_date) BETWEEN 0 AND 90))
 """
+# Athena qualifies a patient for the entity of their department when their
+# oldest qualifying event is in the eighteen months before the day.
+ATHENA = f"""
+SELECT DISTINCT a.source_file_id, a.line_number, m.covered_entity
+FROM pres.event_administration AS a
+JOIN pres.ehr_athena_eligibility AS t
+    ON t.patientdob = a.patient_dob
+    AND {_name_key("t.patient_lastname + t.patient_firstname")} = {_name_key("a.patient_name")}
+JOIN pres.reference_entity_location_map AS m
+    ON m.source = 'ehr.athena.eligibility' AND m.value_1 = t.curr_dprtmnt
+WHERE a.inventory_type = 'Buy & Bill' AND a.drug_source = '340B'
+    AND a.administration_date BETWEEN ? AND ?
+    AND m.covered_entity IS NOT NULL
+    AND t.ptnt_dt_f_ldst_qlfyng_vnt
+        BETWEEN DATEADD(MONTH, -18, a.administration_date) AND a.administration_date
+"""
 INSERT = (
     "INSERT INTO pres.recon_unit_match (match_rule, computed_at, administration_file_id, "
     "administration_line, administration_date, clinic, patient_identifier, hcpcs_code, "
     "administered_units, matched_units, match, patient_qualified, account_serves_clinic, "
     "invoice_file_id, invoice_line, wholesaler, account_number, account_entity, invoice_number, "
-    "invoice_ndc, purchase_date, days_from_purchase) VALUES (" + ", ".join("?" * 22) + ")"
+    "invoice_ndc, purchase_date, days_from_purchase, qualified_by) VALUES ("
+    + ", ".join("?" * 23)
+    + ")"
 )
 
 
@@ -178,7 +199,7 @@ def main() -> int:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("--env-file", type=Path)
-    parser.add_argument("--opening", type=date.fromisoformat, default=date(2024, 10, 1))
+    parser.add_argument("--opening", type=date.fromisoformat, default=PERIOD_START)
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args()
     if args.env_file:
@@ -192,6 +213,9 @@ def main() -> int:
         named: dict[tuple, set[tuple]] = defaultdict(set)
         for patient, word, day, wholesaler, account, ref in db.execute(NAMED):
             named[(patient, word, day)].add((wholesaler, account, ref))
+        athena: dict[tuple, set[str]] = defaultdict(set)
+        for file_id, line, entity in db.execute(ATHENA, args.opening, CUT_OFF):
+            athena[(file_id, line)].add(entity)
         doses: list[Dose] = []
         aside: list[tuple[Dose, str]] = []
         for row in db.execute(DOSES, args.opening, CUT_OFF):
@@ -207,6 +231,7 @@ def main() -> int:
                 hcpcs or "",
                 Decimal(units or 0),
                 qualified,
+                frozenset(athena.get((file_id, line), ())),
             )
             if (file_id, line) in fpcc:
                 aside.append((d, FPCC_LOGISTICS))
@@ -238,10 +263,18 @@ def report(matches: list[Match], lots: list[Lot], supply: Decimal) -> None:
     for m in period:
         rows[m.kind] += 1
         units[m.kind] += m.units
+    by: Counter = Counter()
+    for m in period:
+        if m.qualified_by:
+            by[m.qualified_by] += m.units
     total = sum(units.values()) or Decimal(1)
     print(f"\nadministered units of the period by match ({len(period)} rows)")
     for kind, n in sorted(units.items(), key=lambda kv: -kv[1]):
         print(f"  {n:>14,.0f}  {100 * n / total:5.1f}%  {rows[kind]:>6} rows  {kind}")
+
+    print(
+        "  units to a qualified patient, by what says so:", {k: f"{v:,.0f}" for k, v in by.items()}
+    )
 
     # An infusion is one patient, brand and day. It is reconciled when every
     # unit of its drug rows came from a purchase the patient is qualified for.
@@ -325,6 +358,7 @@ def write(db: Database, matches: list[Match]) -> None:
                 lot.ndc if lot else None,
                 lot.day if lot else None,
                 (d.day - lot.day).days if lot else None,
+                m.qualified_by,
             )
         )
     with db.transaction() as cursor:
