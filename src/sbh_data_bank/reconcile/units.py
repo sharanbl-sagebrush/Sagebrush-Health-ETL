@@ -99,7 +99,7 @@ __all__ = [
 ]
 
 #: The version of the rule, written on every row it produces.
-RULE = "units-5"
+RULE = "units-6"
 
 #: A purchase dated on the day or this many days after it is as good as one
 #: dated before.

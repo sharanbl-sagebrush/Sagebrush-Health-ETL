@@ -1105,3 +1105,22 @@ the end, one bullet per day or event, as before.
   without a purchase in whole or part. Of 357 infusions of the same
   drugs to patients on no list, 124 find a non-340B purchase. 640
   tests
+
+- **2026-12-09: the shelf opens with the purchases of August 2024 on,
+  flagged (rule `units-6`).** The purchases for Cimzia, Benlysta and
+  Cabenuva (J0717, J0490, J0741) were found on the 340B accounts in
+  August to November 2024: 175,200 units of Cimzia bought August to
+  December against about 95,000 given, then little bought until
+  September 2025. Developer: "let's do it and flag them as taken from
+  2024". `--opening` defaults to 2024-08-01, where the wholesaler
+  reports begin; the administrations of 2024 consume first; the period
+  written is still January 2025 on. New column
+  `pres.recon_unit_match.purchase_before_period` (migrated). Of 6,660
+  drug infusions: 5,721 reconciled to a 340B purchase (85.9%), 650
+  matched to a non-340B purchase (9.8%), 229 with a finding, 60
+  without a purchase in whole or part. 503 infusions (303 patients,
+  93,470 units) take a 2024 purchase, 206 of them in 2025 Q1. Open:
+  934,930 units bought on STD891281 accounts in August to December
+  2024 that no administration took, and whether the five CuraScript
+  accounts with no program stated are 340B or WAC (the developer is
+  asking Dr. Raj or finance). 640 tests

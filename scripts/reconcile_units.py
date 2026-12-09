@@ -15,13 +15,17 @@ What stands on each side:
   whose purchase date is from ``--opening`` to the cut-off. A CuraScript
   chain is one lot of its net units on its first sale line; an ABC or
   Cardinal return is taken off the latest earlier purchase of that account
-  and NDC. The reconciliation is of January 2025 on (developer,
-  2026-12-08; HRSA asks for the last six months and goes further back
-  only on a deficiency), and the purchases of December 2024 stand in as
-  the stock January opened with ("we can still take December purchases
-  for 2025 Jan": most drug is given within two weeks of its order). The
-  administrations of December consume that stock first, so it is not
-  counted twice; only rows of the period are reported and written.
+  and NDC. The reconciliation is of January 2025 on
+  (developer, 2026-12-08; HRSA asks for the last six months and goes
+  further back only on a deficiency). The purchases from ``--opening``
+  (August 2024, where the wholesaler reports begin) to the end of 2024
+  stand in as the stock January opened with: the clinics bought far more
+  Cimzia and Benlysta in late 2024 than they gave, and lived off it
+  through 2025 (developer, 2026-12-09: "let's do it and flag them as
+  taken from 2024"). The administrations of 2024 consume that stock
+  first, so it is not given twice; only rows of the period are reported
+  and written, and a row whose purchase is dated before 2025 carries
+  ``purchase_before_period``.
 * Purchases on the other accounts of the same wholesalers (WAC, or no
   program stated) stand beside them as non-340B lots (developer,
   2026-12-09), and the buy-and-bill rows of patients on no list
@@ -168,9 +172,8 @@ INSERT = (
     "administration_line, administration_date, clinic, patient_identifier, hcpcs_code, "
     "administered_units, matched_units, match, patient_qualified, account_serves_clinic, "
     "invoice_file_id, invoice_line, wholesaler, account_number, account_entity, invoice_number, "
-    "invoice_ndc, purchase_date, days_from_purchase, qualified_by, qualification_note) VALUES ("
-    + ", ".join("?" * 24)
-    + ")"
+    "invoice_ndc, purchase_date, days_from_purchase, qualified_by, qualification_note, "
+    "purchase_before_period) VALUES (" + ", ".join("?" * 25) + ")"
 )
 
 
@@ -243,7 +246,7 @@ def main() -> int:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("--env-file", type=Path)
-    parser.add_argument("--opening", type=date.fromisoformat, default=date(2024, 12, 1))
+    parser.add_argument("--opening", type=date.fromisoformat, default=date(2024, 8, 1))
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args()
     if args.env_file:
@@ -426,12 +429,16 @@ def report(matches: list[Match], lots: list[Lot], supply: Decimal, others: list[
             f"  {n:>14,.0f}  {len(note_infusions[note]):>5} infusions  "
             f"{len(note_people[note]):>5} patients  {note}"
         )
-    taken = sum(lot.units - lot.left for lot in lots if lot.day < PERIOD_START)
-    early = sum(m.units for m in matches if m.lot and m.lot.day < PERIOD_START and in_period(m))
+    early = [m for m in period if m.lot is not None and m.lot.day < PERIOD_START]
+    early_infusions = {(m.dose.patient, m.dose.word, m.dose.day) for m in early}
     print(
-        f"\npurchases before the period: {taken:,.0f} units taken, "
-        f"{early:,.0f} of them by administrations of the period"
+        f"taken from 2024 purchases: {sum(m.units for m in early):,.0f} units, "
+        f"{len(early_infusions)} infusions, {len({k[0] for k in early_infusions})} patients"
     )
+    by_quarter: Counter = Counter()
+    for _patient, _word, day in early_infusions:
+        by_quarter[f"{day.year} Q{(day.month + 2) // 3}"] += 1
+    print("  infusions by quarter:", dict(sorted(by_quarter.items())))
 
     print("\nunits assigned with a finding, by entity of the account and clinic")
     for (why, entity, clinic), n in sorted(findings.items(), key=lambda kv: -kv[1])[:14]:
@@ -483,6 +490,7 @@ def write(db: Database, matches: list[Match]) -> None:
                 ON_NO_LIST
                 if d.outside
                 else (d.athena_note if lot is not None and not m.patient_qualified else None),
+                (lot.day < PERIOD_START) if lot else None,
             )
         )
     with db.transaction() as cursor:

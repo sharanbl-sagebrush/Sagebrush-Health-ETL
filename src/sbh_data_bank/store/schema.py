@@ -447,6 +447,9 @@ CREATE TABLE meta.recon_signoff (
 --                     entity - the qualification list, Athena, the CT clinic
 --   qualification_note  on a row whose patient is not qualified - what
 --                     Athena says of them (newest qualifying date too old)
+--   purchase_before_period  1 when the purchase is dated before 2025: stock
+--                     bought in 2024 and still on the shelf (flagged for the
+--                     developer, 2026-12-09)
 --   invoice_file_id, invoice_line  the line in pres.event_purchase
 IF OBJECT_ID('pres.recon_unit_match') IS NULL
 CREATE TABLE pres.recon_unit_match (
@@ -474,7 +477,8 @@ CREATE TABLE pres.recon_unit_match (
     purchase_date           DATE           NULL,
     days_from_purchase      INT            NULL,
     qualified_by            NVARCHAR(40)   NULL,
-    qualification_note      NVARCHAR(100)  NULL
+    qualification_note      NVARCHAR(100)  NULL,
+    purchase_before_period  BIT            NULL
 );
 
 -- Rows that would not parse, kept whole so they can be corrected and replayed
@@ -545,6 +549,7 @@ _META_COLUMNS_ADDED: tuple[tuple[str, str, str], ...] = (
     ("meta.batch", "rows_vanished", "INT NOT NULL DEFAULT 0"),
     ("pres.recon_unit_match", "qualified_by", "NVARCHAR(40) NULL"),
     ("pres.recon_unit_match", "qualification_note", "NVARCHAR(100) NULL"),
+    ("pres.recon_unit_match", "purchase_before_period", "BIT NULL"),
 )
 
 
