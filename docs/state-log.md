@@ -1141,3 +1141,19 @@ the end, one bullet per day or event, as before.
   accounts in August to December 2024 (about $10.6M) and are in
   WeInfuse under neither inventory type, but for a few Ocrevus rows.
   641 tests
+
+- **2026-12-09: the five CuraScript accounts have a program.** Developer:
+  0120092462, 0120089566 and 0120093176 are 340B; 0120095825 and
+  0120089567 are WAC. Corrected workbook in `12092026` (217 rows; the
+  entities unchanged), loaded: 5 corrected, 212 unchanged; the
+  location sheet 474 unchanged. Unit match re-run and written (rule
+  `units-7`): of 6,660 drug infusions 5,839 reconciled, 135 reconciled
+  under another entity, 453 matched to a non-340B purchase (96.5%
+  together), 173 with a finding, 60 without a purchase in whole or
+  part. Of 357 infusions of patients on no list, 65 now find a non-340B
+  purchase. Open for Dr. Raj: seven drugs (Ocrevus, Entyvio, Vyvgart,
+  Vyepti, Leqvio, Leqembi, Kisunla) bought at 340B for about $11.6M,
+  nearly all on CuraScript 0120095824 from August 2024 to January 2025,
+  with almost no infusion, pharmacy claim or Curve service line; and
+  0120092462, a 340B account of STD06489, whose real purchases end in
+  October 2025, after the pause of 2025-07-17
