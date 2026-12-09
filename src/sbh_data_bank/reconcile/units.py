@@ -38,6 +38,13 @@ ASSIGNED by rule, and the rule is here in one place:
   whose patient is on no list (``Dose.outside``) takes from those lots
   only: it is here so that the non-340B stock is not given twice, and
   what it cannot find is ``NO_OTHER_PURCHASE``.
+* A patient qualified under one of our entities who is given drug bought
+  under another (a Fire Mesa patient, a Battleborn account) is not a
+  finding for now (developer, 2026-12-09: "ignore the different entities
+  for now by marking them as long as the patients are 340b qualified").
+  Such a lot is ``QUALIFIED_ELSEWHERE``, preferred after the lots of the
+  patient's own entity and before a non-340B one, and ``qualified_by``
+  is ``BY_OTHER_ENTITY``. The order log's invoice is marked the same way.
 * Within one of those, the latest lot before the day is taken first
   (developer, 2026-12-04: "assign the invoice from the day before the
   administration as much as possible"), and a lot gives no more units than
@@ -82,12 +89,14 @@ __all__ = [
     "BY_ATHENA",
     "BY_CLINIC",
     "BY_LIST",
+    "BY_OTHER_ENTITY",
     "NON_340B",
     "NOT_QUALIFIED",
     "NO_OTHER_PURCHASE",
     "NO_PURCHASE",
     "ORDER_LOG",
     "QUALIFIED",
+    "QUALIFIED_ELSEWHERE",
     "RULE",
     "SAME_DAYS",
     "Dose",
@@ -99,7 +108,7 @@ __all__ = [
 ]
 
 #: The version of the rule, written on every row it produces.
-RULE = "units-6"
+RULE = "units-7"
 
 #: A purchase dated on the day or this many days after it is as good as one
 #: dated before.
@@ -111,10 +120,12 @@ AFTER_DAYS = 7
 BY_LIST = "qualification list"
 BY_CLINIC = "CT clinic"
 BY_ATHENA = "Athena"
+BY_OTHER_ENTITY = "qualified under another entity"
 
 ORDER_LOG = "invoice named by the order log"
 QUALIFIED = "bought before, patient qualified under the entity"
 NOT_QUALIFIED = "bought before, patient not qualified under the entity"
+QUALIFIED_ELSEWHERE = "bought before, patient qualified under another entity"
 BOUGHT_AFTER = "purchase dated after the administration"
 NO_PURCHASE = "no purchase left for this drug"
 NON_340B = "non-340B purchase"
@@ -219,6 +230,8 @@ def _qualified_by(dose: Dose, lot: Lot) -> str | None:
         return BY_CLINIC
     if lot.entity in dose.athena:
         return BY_ATHENA
+    if dose.qualified or dose.athena:
+        return BY_OTHER_ENTITY
     return None
 
 
@@ -246,7 +259,10 @@ def _tier(dose: Dose, lot: Lot, named: set[tuple]) -> tuple[float, str] | None:
     if is_named:
         return 1, ORDER_LOG
     if (lot.day - dose.day).days <= SAME_DAYS:
-        if _qualifies(dose, lot):
+        by = _qualified_by(dose, lot)
+        if by == BY_OTHER_ENTITY:
+            return 3.3, QUALIFIED_ELSEWHERE
+        if by is not None:
             return (2 if _serves(dose, lot) else 3), QUALIFIED
         return 4, NOT_QUALIFIED
     if (lot.day - dose.day).days <= AFTER_DAYS:

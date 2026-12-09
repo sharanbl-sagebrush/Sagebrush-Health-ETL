@@ -10,12 +10,14 @@ from sbh_data_bank.reconcile import (
     BY_ATHENA,
     BY_CLINIC,
     BY_LIST,
+    BY_OTHER_ENTITY,
     NO_OTHER_PURCHASE,
     NO_PURCHASE,
     NON_340B,
     NOT_QUALIFIED,
     ORDER_LOG,
     QUALIFIED,
+    QUALIFIED_ELSEWHERE,
     Dose,
     Lot,
     allocate,
@@ -132,7 +134,22 @@ class TestAllocate:
         assert (m.kind, m.patient_qualified, m.qualified_by) == (QUALIFIED, True, BY_ATHENA)
         lots = [lot(1, date(2025, 1, 2), 50, entity="STD891132")]
         (m,) = allocate(lots, [dose(1, JAN, 30, qualified=(), athena=("STD891281",))])
-        assert (m.kind, m.qualified_by) == (NOT_QUALIFIED, None)
+        assert (m.kind, m.qualified_by) == (QUALIFIED_ELSEWHERE, BY_OTHER_ENTITY)
+
+    def test_a_patient_of_another_entity_is_marked_and_not_a_finding(self):
+        """Developer, 2026-12-09: ignore the different entities for now, as
+        long as the patient is 340B qualified. Their own entity's lot is
+        still taken first, and a non-340B lot only after."""
+        own = lot(1, date(2025, 1, 2), 10, entity="STD891281")
+        other = lot(2, date(2025, 1, 9), 10)
+        wac = lot(3, date(2025, 1, 9), 10, account=9)
+        wac.is_340b = False
+        d = dose(1, JAN, 30, qualified=("STD891281",))
+        first, second, third = allocate([own, other, wac], [d])
+        assert (first.lot.line, first.kind) == (1, QUALIFIED)
+        assert (second.lot.line, second.kind) == (2, QUALIFIED_ELSEWHERE)
+        assert second.patient_qualified and second.qualified_by == BY_OTHER_ENTITY
+        assert third.lot.line == 3
 
     def test_another_billing_code_is_another_drug(self):
         other = Lot(1, 1, "ABC", 1, "STD891132", "NV", "J2", "9", date(2025, 1, 2), D(50))

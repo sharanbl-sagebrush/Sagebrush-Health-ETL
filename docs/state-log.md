@@ -1124,3 +1124,20 @@ the end, one bullet per day or event, as before.
   2024 that no administration took, and whether the five CuraScript
   accounts with no program stated are 340B or WAC (the developer is
   asking Dr. Raj or finance). 640 tests
+
+- **2026-12-09: a patient qualified under another of our entities is
+  marked, not a finding (rule `units-7`).** Developer: "ignore the
+  different entities for now by marking them as long as the patients
+  are 340b qualified". 82 of the 98 such infusions were Fire Mesa
+  patients on a Battleborn account. A lot of another entity is now
+  `bought before, patient qualified under another entity`, taken after
+  the patient's own entity's lots and before a non-340B one, with
+  `qualified_by` = `qualified under another entity` and the entities
+  in `qualification_note`. Of 6,660 drug infusions: 5,686 reconciled,
+  145 reconciled under another entity, 645 matched to a non-340B
+  purchase (97.2% together), 124 with a finding, 60 without a purchase
+  in whole or part. Also found: Ocrevus, Entyvio, Vyvgart, Vyepti,
+  Leqvio, Leqembi and Kisunla were bought on the STD891281 340B
+  accounts in August to December 2024 (about $10.6M) and are in
+  WeInfuse under neither inventory type, but for a few Ocrevus rows.
+  641 tests

@@ -57,9 +57,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from sbh_data_bank.commit.engine import utc_now  # noqa: E402
 from sbh_data_bank.reconcile import (  # noqa: E402
+    BY_OTHER_ENTITY,
     NON_340B,
     ORDER_LOG,
     QUALIFIED,
+    QUALIFIED_ELSEWHERE,
     RULE,
     Dose,
     Lot,
@@ -77,6 +79,8 @@ CUT_OFF = date(2026, 10, 20)
 
 NO_CODE = "no billing code on the administration"
 NEVER_BOUGHT = "drug never bought on a 340B clinic account"
+CLEAN = (ORDER_LOG, QUALIFIED, QUALIFIED_ELSEWHERE)
+OTHER_ENTITY = "reconciled, patient qualified under another entity"
 FPCC_LOGISTICS = "FPCC drug (logistics FPCC list)"
 
 LOTS = """
@@ -365,13 +369,11 @@ def report(matches: list[Match], lots: list[Lot], supply: Decimal, others: list[
             state = "set aside: FPCC drug (logistics FPCC list)"
         elif not drug:
             state = "set aside: only drugs never bought on a 340B account, or no code"
-        elif all(p.kind in (ORDER_LOG, QUALIFIED) and p.patient_qualified for p in drug):
-            state = "reconciled"
+        elif all(p.kind in CLEAN and p.patient_qualified for p in drug):
+            other = any(p.qualified_by == BY_OTHER_ENTITY for p in drug)
+            state = OTHER_ENTITY if other else "reconciled"
             by_entity[max(drug, key=lambda p: p.units).lot.entity] += 1
-        elif all(
-            p.kind == NON_340B or (p.kind in (ORDER_LOG, QUALIFIED) and p.patient_qualified)
-            for p in drug
-        ):
+        elif all(p.kind == NON_340B or (p.kind in CLEAN and p.patient_qualified) for p in drug):
             state = "matched to a non-340B purchase"
         elif all(p.lot is not None for p in drug):
             state = "purchase assigned, with a finding"
@@ -393,25 +395,29 @@ def report(matches: list[Match], lots: list[Lot], supply: Decimal, others: list[
     print("  reconciled, by the entity of the account:", dict(sorted(by_entity.items())))
     open_states = [s for s in state_people if not s.startswith("set aside")]
     everyone = set().union(*(state_people[s] for s in open_states))
-    short = set().union(*(state_people[s] for s in open_states if s != "reconciled"))
+    short = set().union(
+        *(state_people[s] for s in open_states if s not in ("reconciled", OTHER_ENTITY))
+    )
     print(f"  patients with every infusion reconciled: {len(everyone - short)} of {len(everyone)}")
     print("\ninfusions reconciled by quarter, and the patients who had them")
     for quarter in sorted(quarters):
         q, total_q = quarters[quarter], sum(quarters[quarter].values())
+        rec = q["reconciled"] + q[OTHER_ENTITY]
         seen = set().union(*quarter_people[quarter].values())
+        done = quarter_people[quarter]["reconciled"] | quarter_people[quarter][OTHER_ENTITY]
         print(
-            f"  {quarter}: {q['reconciled']:>5} of {total_q:>5} infusions "
-            f"{100 * q['reconciled'] / total_q:5.1f}%, "
+            f"  {quarter}: {rec:>5} of {total_q:>5} infusions "
+            f"{100 * rec / total_q:5.1f}%, "
             f"non-340B {q['matched to a non-340B purchase']:>4}, both "
-            f"{100 * (q['reconciled'] + q['matched to a non-340B purchase']) / total_q:5.1f}%   "
-            f"{len(quarter_people[quarter]['reconciled']):>5} of {len(seen):>5} patients"
+            f"{100 * (rec + q['matched to a non-340B purchase']) / total_q:5.1f}%   "
+            f"{len(done):>5} of {len(seen):>5} patients"
         )
 
     findings = Counter()
     for m in period:
         if m.kind == NON_340B:
             continue
-        if m.lot is not None and not (m.kind in (ORDER_LOG, QUALIFIED) and m.patient_qualified):
+        if m.lot is not None and not (m.kind in CLEAN and m.patient_qualified):
             why = m.kind if m.kind != ORDER_LOG else f"{ORDER_LOG}, patient not qualified"
             findings[(why, m.lot.entity, m.dose.clinic)] += m.units
     notes: Counter = Counter()
@@ -489,7 +495,11 @@ def write(db: Database, matches: list[Match]) -> None:
                 m.qualified_by,
                 ON_NO_LIST
                 if d.outside
-                else (d.athena_note if lot is not None and not m.patient_qualified else None),
+                else (
+                    "qualified under " + " + ".join(sorted(d.qualified | d.athena))
+                    if m.qualified_by == BY_OTHER_ENTITY
+                    else (d.athena_note if lot is not None and not m.patient_qualified else None)
+                ),
                 (lot.day < PERIOD_START) if lot else None,
             )
         )
