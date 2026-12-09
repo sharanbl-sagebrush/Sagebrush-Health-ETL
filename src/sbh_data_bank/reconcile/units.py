@@ -43,10 +43,13 @@ Qualified means, and ``qualified_by`` says which:
 * ``CT clinic``: given at the CT clinic, for STD06489, which has no list
   (developer, 2026-12-07);
 * ``Athena``: not on the entity's work list that day, but on the Athena
-  eligibility list in a department of that entity with a newest
-  qualifying event in the eighteen months before the day (developer,
-  2026-12-08: "technically all the patients present in Athena are
-  qualified"; the work lists are kept by hand and miss people). A work
+  eligibility list in a department of that entity, with an oldest
+  qualifying event on or before the day and a newest one no more than
+  eighteen months before it (developer, 2026-12-08: "technically all the
+  patients present in Athena are qualified"; the work lists are kept by
+  hand and miss people). Athena is a list of today and keeps only those
+  two dates, so a newest event after the day stands for "qualified
+  before and still": a lapse in between cannot be seen. A work
   list is preferred to Athena only in what the row says, not in which lot
   is taken. When Athena does not qualify the patient either,
   ``Dose.athena_note`` says why (the newest qualifying event is more than
@@ -86,7 +89,7 @@ __all__ = [
 ]
 
 #: The version of the rule, written on every row it produces.
-RULE = "units-3"
+RULE = "units-4"
 
 #: A purchase dated on the day or this many days after it is as good as one
 #: dated before.

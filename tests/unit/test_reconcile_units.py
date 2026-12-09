@@ -173,9 +173,19 @@ def test_a_reference_is_compared_without_leading_zeros_or_case():
 
 class TestAthenaSays:
     """``scripts/reconcile_units.athena_says``: the developer's rule of
-    2026-12-08, the newest qualifying event within eighteen months."""
+    2026-12-08: an oldest qualifying event on or before the day and a
+    newest one no more than eighteen months before it. A row here is the
+    entity and the newest event, or the entity, the oldest and the newest."""
 
     DAY, FLOOR = date(2025, 6, 1), date(2023, 12, 1)
+
+    def test_qualified_before_the_day_and_again_after_it_qualifies(self):
+        _m, (entities, note) = self._says(("STD891281", date(2024, 1, 1), date(2026, 5, 1)))
+        assert entities == {"STD891281"} and note is None
+
+    def test_a_first_event_after_the_day_does_not(self):
+        m, (entities, note) = self._says(("STD891281", date(2025, 6, 2), date(2026, 5, 1)))
+        assert not entities and note == m.TOO_NEW
 
     def _says(self, *rows):
         import importlib.util
@@ -185,7 +195,8 @@ class TestAthenaSays:
         spec = importlib.util.spec_from_file_location("reconcile_units", path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        return module, module.athena_says([(e, n, self.DAY, self.FLOOR) for e, n in rows])
+        full = [(r[0], r[1] if len(r) == 3 else None, r[-1], self.DAY, self.FLOOR) for r in rows]
+        return module, module.athena_says(full)
 
     def test_a_newest_event_inside_eighteen_months_qualifies_for_the_department_s_entity(self):
         _m, (entities, note) = self._says(("STD891281", date(2024, 3, 1)))

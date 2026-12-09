@@ -1071,3 +1071,18 @@ the end, one bullet per day or event, as before.
   event is too old. Open with the developer: whether a patient whose
   oldest event is before the infusion and whose newest is after it
   counts as qualified on the day. 633 tests
+
+- **2026-12-09: Athena qualifies a patient who qualified before the
+  infusion and still does (rule `units-4`).** Developer, to the open
+  question: yes. Athena now qualifies for the department's entity when
+  the oldest qualifying event is on or before the day and the newest is
+  no more than eighteen months before it. Athena keeps only those two
+  dates, so a lapse in between cannot be seen. Result written to
+  `pres.recon_unit_match` (26,215 rows): 5,459 of 6,660 drug infusions
+  reconcile (82.0%; 904 patients), 518 have a purchase with a finding
+  (287 patients), 683 lack one in whole or part. By quarter, infusions
+  reconciled: 64%, 62%, 70%, 86% in 2025 and 92%, 93%, 93%, 93% in
+  2026. 569 of 1,078 patients have every infusion reconciled. The
+  report now counts patients and infusions beside units. A patient not
+  qualified still takes a purchase, as a finding with its note. 635
+  tests
