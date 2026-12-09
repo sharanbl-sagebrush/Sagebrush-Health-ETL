@@ -22,6 +22,11 @@ What stands on each side:
   for 2025 Jan": most drug is given within two weeks of its order). The
   administrations of December consume that stock first, so it is not
   counted twice; only rows of the period are reported and written.
+* Purchases on the other accounts of the same wholesalers (WAC, or no
+  program stated) stand beside them as non-340B lots (developer,
+  2026-12-09), and the buy-and-bill rows of patients on no list
+  (``drug_source`` = ``not 340B``) take from those only, so that stock is
+  not given twice.
 * Administrations: buy-and-bill rows whose patient is on the Athena
   qualification list and whose drug was not FPCC's (``drug_source`` =
   ``340B``). A row that the logistics team's FPCC sheets answer (same
@@ -48,6 +53,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from sbh_data_bank.commit.engine import utc_now  # noqa: E402
 from sbh_data_bank.reconcile import (  # noqa: E402
+    NON_340B,
     ORDER_LOG,
     QUALIFIED,
     RULE,
@@ -75,16 +81,16 @@ SELECT c.source_file_id, c.line_number, c.wholesaler, TRY_CAST(c.account_number 
     c.chain_net_billing_units, c.line_kind, c.invoice_number, c.order_number,
     c.original_invoice_number, c.invoice_date
 FROM pres.recon_purchase_order AS c
-WHERE c.program = '340B' AND c.hcpcs_code IS NOT NULL
-    AND c.purchase_date BETWEEN ? AND ?
+WHERE c.hcpcs_code IS NOT NULL AND c.purchase_date BETWEEN ? AND ?
+    AND CASE WHEN c.program = '340B' THEN 1 ELSE 0 END = ?
 """
 WORD = _first_word("a.drug_name")
 DOSES = f"""
 SELECT a.source_file_id, a.line_number, a.administration_date, a.clinic, a.patient_identifier,
     CAST({WORD} AS VARCHAR(100)), a.hcpcs_code, a.billing_units,
-    CAST(a.qualified_std891132 AS INT), CAST(a.qualified_std891281 AS INT), a.ndc
+    CAST(a.qualified_std891132 AS INT), CAST(a.qualified_std891281 AS INT), a.drug_source
 FROM pres.event_administration AS a
-WHERE a.inventory_type = 'Buy & Bill' AND a.drug_source = '340B'
+WHERE a.inventory_type = 'Buy & Bill' AND a.drug_source IN ('340B', 'not 340B')
     AND a.administration_date BETWEEN ? AND ?
 """
 NAMED = """
@@ -129,6 +135,7 @@ TOO_NEW = "Athena: first qualifying date after the infusion"
 NO_DATE = "Athena: no qualifying date"
 OTHER_DEPARTMENT = "Athena: qualified in a department of no entity of ours"
 NOT_FOUND = "Athena: patient not found by name and date of birth"
+ON_NO_LIST = "patient on no qualification list"
 
 
 def athena_says(rows: list[tuple]) -> tuple[frozenset[str], str | None]:
@@ -167,12 +174,12 @@ INSERT = (
 )
 
 
-def read_lots(db: Database, opening: date) -> tuple[list[Lot], set[str]]:
-    """The 340B clinic purchases as lots, and every code they ever held."""
+def read_lots(db: Database, opening: date, is_340b: bool = True) -> tuple[list[Lot], set[str]]:
+    """The clinic purchases of one kind as lots, and every code they held."""
     raw: list[Lot] = []
     chains: dict[tuple, list] = defaultdict(list)
     codes: set[str] = set()
-    for row in db.execute(LOTS, opening, CUT_OFF):
+    for row in db.execute(LOTS, opening, CUT_OFF, int(is_340b)):
         (file_id, line, wholesaler, account, entity, site, hcpcs, ndc, day, units, net, kind) = row[
             :12
         ]
@@ -199,6 +206,7 @@ def read_lots(db: Database, opening: date) -> tuple[list[Lot], set[str]]:
                 Decimal(units),
                 invoice_number=invoice,
                 ref=reference(invoice),
+                is_340b=is_340b,
             )
         )
     lots = net_credits(raw)
@@ -224,6 +232,7 @@ def read_lots(db: Database, opening: date) -> tuple[list[Lot], set[str]]:
                 Decimal(net),
                 invoice_number=row[12],
                 ref=reference(row[13]),
+                is_340b=is_340b,
             )
         )
     return lots, codes
@@ -244,6 +253,7 @@ def main() -> int:
     with Database(settings) as db:
         lots, codes = read_lots(db, args.opening)
         supply = sum(lot.units for lot in lots)
+        others, _ = read_lots(db, args.opening, is_340b=False)
         fpcc = {(r[0], r[1]) for r in db.execute(FPCC, args.opening, CUT_OFF)}
         named: dict[tuple, set[tuple]] = defaultdict(set)
         for patient, word, day, wholesaler, account, ref in db.execute(NAMED):
@@ -254,7 +264,8 @@ def main() -> int:
         doses: list[Dose] = []
         aside: list[tuple[Dose, str]] = []
         for row in db.execute(DOSES, args.opening, CUT_OFF):
-            file_id, line, day, clinic, patient, word, hcpcs, units, q132, q281, _ndc = row
+            file_id, line, day, clinic, patient, word, hcpcs, units, q132, q281, source = row
+            outside = source != "340B"
             qualified = frozenset(e for e, q in (("STD891132", q132), ("STD891281", q281)) if q)
             d = Dose(
                 file_id,
@@ -267,8 +278,12 @@ def main() -> int:
                 Decimal(units or 0),
                 qualified,
                 *athena_says(athena.get((file_id, line), [])),
+                outside=outside,
             )
-            if (file_id, line) in fpcc:
+            if outside:
+                if hcpcs and units and hcpcs in codes:
+                    doses.append(d)
+            elif (file_id, line) in fpcc:
                 aside.append((d, FPCC_LOGISTICS))
             elif not hcpcs or not units:
                 aside.append((d, NO_CODE))
@@ -276,9 +291,9 @@ def main() -> int:
                 aside.append((d, NEVER_BOUGHT))
             else:
                 doses.append(d)
-        matches = allocate(lots, doses, named)
+        matches = allocate(lots + others, doses, named)
         matches += [Match(d, None, d.units, kind) for d, kind in aside]
-        report(matches, lots, supply)
+        report(matches, lots, supply, others)
         if args.apply:
             write(db, matches)
             print("\n-> pres.recon_unit_match replaced")
@@ -291,8 +306,23 @@ def in_period(m: Match) -> bool:
     return m.dose.day >= PERIOD_START
 
 
-def report(matches: list[Match], lots: list[Lot], supply: Decimal) -> None:
-    period = [m for m in matches if in_period(m)]
+def report(matches: list[Match], lots: list[Lot], supply: Decimal, others: list[Lot]) -> None:
+    everything = [m for m in matches if in_period(m)]
+    period = [m for m in everything if not m.dose.outside]
+    outside: dict[tuple, list[Match]] = defaultdict(list)
+    for m in everything:
+        if m.dose.outside:
+            outside[(m.dose.patient, m.dose.word, m.dose.day)].append(m)
+    found = [k for k, parts in outside.items() if all(p.lot is not None for p in parts)]
+    print(
+        f"\npatients on no list, drugs of the 340B codes: {len(outside)} infusions "
+        f"({len({k[0] for k in outside})} patients), {len(found)} matched to a non-340B "
+        f"purchase ({len({k[0] for k in found})} patients)"
+    )
+    print(
+        f"non-340B units bought: {sum(lot.units for lot in others):,.0f}, "
+        f"left: {sum(lot.left for lot in others):,.0f}"
+    )
     rows = Counter()
     units: Counter = Counter()
     people: dict[str, set] = defaultdict(set)
@@ -335,6 +365,11 @@ def report(matches: list[Match], lots: list[Lot], supply: Decimal) -> None:
         elif all(p.kind in (ORDER_LOG, QUALIFIED) and p.patient_qualified for p in drug):
             state = "reconciled"
             by_entity[max(drug, key=lambda p: p.units).lot.entity] += 1
+        elif all(
+            p.kind == NON_340B or (p.kind in (ORDER_LOG, QUALIFIED) and p.patient_qualified)
+            for p in drug
+        ):
+            state = "matched to a non-340B purchase"
         elif all(p.lot is not None for p in drug):
             state = "purchase assigned, with a finding"
         elif any(p.lot is not None for p in drug):
@@ -363,12 +398,16 @@ def report(matches: list[Match], lots: list[Lot], supply: Decimal) -> None:
         seen = set().union(*quarter_people[quarter].values())
         print(
             f"  {quarter}: {q['reconciled']:>5} of {total_q:>5} infusions "
-            f"{100 * q['reconciled'] / total_q:5.1f}%   "
+            f"{100 * q['reconciled'] / total_q:5.1f}%, "
+            f"non-340B {q['matched to a non-340B purchase']:>4}, both "
+            f"{100 * (q['reconciled'] + q['matched to a non-340B purchase']) / total_q:5.1f}%   "
             f"{len(quarter_people[quarter]['reconciled']):>5} of {len(seen):>5} patients"
         )
 
     findings = Counter()
     for m in period:
+        if m.kind == NON_340B:
+            continue
         if m.lot is not None and not (m.kind in (ORDER_LOG, QUALIFIED) and m.patient_qualified):
             why = m.kind if m.kind != ORDER_LOG else f"{ORDER_LOG}, patient not qualified"
             findings[(why, m.lot.entity, m.dose.clinic)] += m.units
@@ -376,7 +415,7 @@ def report(matches: list[Match], lots: list[Lot], supply: Decimal) -> None:
     note_people: dict[str, set] = defaultdict(set)
     note_infusions: dict[str, set] = defaultdict(set)
     for m in period:
-        if m.lot is not None and not m.patient_qualified:
+        if m.lot is not None and m.lot.is_340b and not m.patient_qualified:
             note = m.dose.athena_note or "Athena qualifies them under another entity"
             notes[note] += m.units
             note_people[note].add(m.dose.patient)
@@ -441,7 +480,9 @@ def write(db: Database, matches: list[Match]) -> None:
                 lot.day if lot else None,
                 (d.day - lot.day).days if lot else None,
                 m.qualified_by,
-                d.athena_note if lot is not None and not m.patient_qualified else None,
+                ON_NO_LIST
+                if d.outside
+                else (d.athena_note if lot is not None and not m.patient_qualified else None),
             )
         )
     with db.transaction() as cursor:

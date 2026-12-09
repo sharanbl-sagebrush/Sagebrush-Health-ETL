@@ -1086,3 +1086,22 @@ the end, one bullet per day or event, as before.
   report now counts patients and infusions beside units. A patient not
   qualified still takes a purchase, as a finding with its note. 635
   tests
+
+- **2026-12-09: non-340B purchases join the unit match, and patients on
+  no list are assigned to them (rule `units-5`).** The infusions with no
+  purchase were two groups: drugs bought on WAC or program-not-stated
+  CuraScript accounts and hardly ever at 340B (J3111, J0897, J3247 in
+  2026, J7318, J7325: 504 infusions), and 340B drugs whose 2025
+  purchases ran short (J0717, J0490, J0741: 179). Developer: assign
+  the patients on neither list to the non-340B accounts; the second
+  group waits. The purchases of the other accounts now stand in the
+  pool as non-340B lots: a dose prefers one to a 340B lot its patient
+  is not qualified for, and the buy-and-bill rows of patients on no
+  list take from them only, first come, so that stock is not given
+  twice. Written to `pres.recon_unit_match` with those rows
+  (`qualification_note` = "patient on no qualification list"). Of
+  6,660 drug infusions: 5,525 reconciled to a 340B purchase (83.0%),
+  643 matched to a non-340B purchase (9.7%), 342 with a finding, 150
+  without a purchase in whole or part. Of 357 infusions of the same
+  drugs to patients on no list, 124 find a non-340B purchase. 640
+  tests

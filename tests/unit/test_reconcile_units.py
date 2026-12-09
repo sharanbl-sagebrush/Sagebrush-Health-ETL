@@ -10,7 +10,9 @@ from sbh_data_bank.reconcile import (
     BY_ATHENA,
     BY_CLINIC,
     BY_LIST,
+    NO_OTHER_PURCHASE,
     NO_PURCHASE,
+    NON_340B,
     NOT_QUALIFIED,
     ORDER_LOG,
     QUALIFIED,
@@ -219,3 +221,46 @@ class TestAthenaSays:
         assert note == m.OTHER_DEPARTMENT
         m, (_e, note) = self._says()
         assert note == m.NOT_FOUND
+
+
+class TestNon340B:
+    """Developer, 2026-12-09: patients on no list are assigned to the
+    non-340B accounts, and those purchases stand in the same pool."""
+
+    @staticmethod
+    def _other(line, day, units):
+        made = lot(line, day, units, account=9)
+        made.is_340b = False
+        return made
+
+    @staticmethod
+    def _outside(line, day, units):
+        made = dose(line, day, units, qualified=())
+        return Dose(**{**made.__dict__, "outside": True})
+
+    def test_a_qualified_patient_takes_the_340b_lot_first(self):
+        lots = [lot(1, date(2025, 1, 9), 30), self._other(2, date(2025, 1, 9), 30)]
+        (m,) = allocate(lots, [dose(1, JAN, 30)])
+        assert (m.lot.line, m.kind) == (1, QUALIFIED)
+
+    def test_a_patient_not_qualified_takes_the_non_340b_lot_before_a_340b_one(self):
+        lots = [lot(1, date(2025, 1, 9), 30), self._other(2, date(2025, 1, 2), 30)]
+        (m,) = allocate(lots, [dose(1, JAN, 30, qualified=())])
+        assert (m.lot.line, m.kind, m.patient_qualified) == (2, NON_340B, False)
+
+    def test_a_qualified_patient_with_no_340b_lot_left_takes_the_non_340b_one(self):
+        (m,) = allocate([self._other(2, date(2025, 1, 2), 30)], [dose(1, JAN, 30)])
+        assert m.kind == NON_340B and m.qualified_by is None
+
+    def test_a_patient_on_no_list_never_takes_a_340b_lot(self):
+        lots = [lot(1, date(2025, 1, 9), 30), self._other(2, date(2025, 1, 2), 10)]
+        first, second = allocate(lots, [self._outside(1, JAN, 30)])
+        assert (first.kind, first.units) == (NON_340B, D(10))
+        assert (second.kind, second.lot, second.units) == (NO_OTHER_PURCHASE, None, D(20))
+        assert lots[0].left == D(30)
+
+    def test_the_non_340b_stock_is_not_given_twice(self):
+        lots = [self._other(2, date(2025, 1, 2), 30)]
+        doses = [self._outside(1, date(2025, 1, 5), 30), dose(2, JAN, 30)]
+        first, second = allocate(lots, doses)
+        assert first.kind == NON_340B and second.kind == NO_PURCHASE

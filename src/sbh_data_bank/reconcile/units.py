@@ -30,6 +30,14 @@ ASSIGNED by rule, and the rule is here in one place:
      stock on the shelf at the start is not in the wholesaler reports, so
      some drug is given before any purchase we hold.
 
+* Purchases on the other accounts (WAC, or no program stated) stand in the
+  same pool as ``NON_340B`` lots (developer, 2026-12-09: patients on no
+  list are assigned to the non-340B accounts). A dose prefers one bought
+  by the day to a 340B lot the patient is not qualified for (between 3
+  and 4), and one dated up to ``AFTER_DAYS`` later comes last. A dose
+  whose patient is on no list (``Dose.outside``) takes from those lots
+  only: it is here so that the non-340B stock is not given twice, and
+  what it cannot find is ``NO_OTHER_PURCHASE``.
 * Within one of those, the latest lot before the day is taken first
   (developer, 2026-12-04: "assign the invoice from the day before the
   administration as much as possible"), and a lot gives no more units than
@@ -74,7 +82,9 @@ __all__ = [
     "BY_ATHENA",
     "BY_CLINIC",
     "BY_LIST",
+    "NON_340B",
     "NOT_QUALIFIED",
+    "NO_OTHER_PURCHASE",
     "NO_PURCHASE",
     "ORDER_LOG",
     "QUALIFIED",
@@ -89,7 +99,7 @@ __all__ = [
 ]
 
 #: The version of the rule, written on every row it produces.
-RULE = "units-4"
+RULE = "units-5"
 
 #: A purchase dated on the day or this many days after it is as good as one
 #: dated before.
@@ -107,6 +117,8 @@ QUALIFIED = "bought before, patient qualified under the entity"
 NOT_QUALIFIED = "bought before, patient not qualified under the entity"
 BOUGHT_AFTER = "purchase dated after the administration"
 NO_PURCHASE = "no purchase left for this drug"
+NON_340B = "non-340B purchase"
+NO_OTHER_PURCHASE = "patient on no list, no non-340B purchase left"
 
 ZERO = Decimal(0)
 
@@ -133,6 +145,7 @@ class Lot:
     units: Decimal
     invoice_number: str | None = None
     ref: str = ""  # what the order log would write: the invoice or order number
+    is_340b: bool = True
     left: Decimal = field(init=False)
 
     def __post_init__(self) -> None:
@@ -154,6 +167,7 @@ class Dose:
     qualified: frozenset[str]  # the entities whose work list has the patient that day
     athena: frozenset[str] = frozenset()  # the entities Athena qualifies them for
     athena_note: str | None = None  # why Athena qualifies them for none, when it does not
+    outside: bool = False  # the patient is on no list: non-340B lots only
 
 
 @dataclass(frozen=True)
@@ -216,10 +230,20 @@ def _serves(dose: Dose, lot: Lot) -> bool:
     return bool(dose.clinic) and dose.clinic in lot.site
 
 
-def _tier(dose: Dose, lot: Lot, named: set[tuple]) -> tuple[int, str] | None:
+def _tier(dose: Dose, lot: Lot, named: set[tuple]) -> tuple[float, str] | None:
     """Where a lot stands for a dose, lowest first; ``None`` when the dose
     may not take from it."""
-    if (lot.wholesaler, lot.account, lot.ref) in named and lot.ref:
+    days = (lot.day - dose.day).days
+    is_named = (lot.wholesaler, lot.account, lot.ref) in named and bool(lot.ref)
+    if not lot.is_340b:
+        if is_named:
+            return 1, NON_340B
+        if days <= SAME_DAYS:
+            return 3.5, NON_340B
+        return (6, NON_340B) if days <= AFTER_DAYS else None
+    if dose.outside:
+        return None
+    if is_named:
         return 1, ORDER_LOG
     if (lot.day - dose.day).days <= SAME_DAYS:
         if _qualifies(dose, lot):
@@ -267,8 +291,9 @@ def allocate(
             taken = min(lot.left, want)
             lot.left -= taken
             want -= taken
-            by = _qualified_by(dose, lot)
+            by = _qualified_by(dose, lot) if lot.is_340b else None
             matches.append(Match(dose, lot, taken, kind, by is not None, _serves(dose, lot), by))
         if want > 0:
-            matches.append(Match(dose, None, want, NO_PURCHASE))
+            none = NO_OTHER_PURCHASE if dose.outside else NO_PURCHASE
+            matches.append(Match(dose, None, want, none))
     return matches
